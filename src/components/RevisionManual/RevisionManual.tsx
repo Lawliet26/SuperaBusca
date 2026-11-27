@@ -3,13 +3,13 @@ import { motion } from 'framer-motion';
 import {
   Button, Modal, Upload, Form, Input, Radio,
   Table, Tag, Space, Spin, Typography, DatePicker, Select,
-  ConfigProvider, theme
+  ConfigProvider, theme, Checkbox, Popconfirm, Alert
 } from 'antd';
 import {
   UploadOutlined, FileAddOutlined, FolderOpenOutlined,
   LinkOutlined, FileTextOutlined, DeleteOutlined,
   SwapOutlined, WarningOutlined, CalendarOutlined,
-  SearchOutlined, FilterOutlined, UserOutlined
+  SearchOutlined, FilterOutlined, UserOutlined, StopOutlined
 } from '@ant-design/icons';
 import type { UploadFile } from 'antd/es/upload/interface';
 import type { Dayjs } from 'dayjs';
@@ -17,6 +17,8 @@ import dayjs from 'dayjs';
 import { notify } from '@/utils/notify';
 import { recursosService } from '../../services/recursosService';
 import { profesoresService, ProfesorActivo } from '../../services/profesoresService';
+import { oposicionesService } from '../../services/oposicionesService';
+import { revisionesService } from '../../services/revisionesService';
 import { useAuth } from '../../context/AuthContext';
 import { OposicionDetailModal } from '../Oposiciones/OposicionDetailModal';
 import { Oposicion } from '@/types';
@@ -108,10 +110,63 @@ const RevisionManual: React.FC = () => {
   const [reasignarTo, setReasignarTo] = useState<number | undefined>(undefined);
   const [reasignando, setReasignando] = useState(false);
 
+  // Descartar revisión / quitar alumnos (solo admin)
+  const [descartarItem, setDescartarItem] = useState<RevisionManualItem | null>(null);
+  const [solicitantes, setSolicitantes] = useState<{ usuario_id: number; email: string }[]>([]);
+  const [solicitantesLoading, setSolicitantesLoading] = useState(false);
+  const [seleccionados, setSeleccionados] = useState<number[]>([]);
+  const [descartando, setDescartando] = useState(false);
+
   useEffect(() => {
     if (!isAdmin) return;
     profesoresService.getProfesores().then(setProfesores).catch(() => setProfesores([]));
   }, [isAdmin]);
+
+  const openDescartar = async (item: RevisionManualItem) => {
+    setDescartarItem(item);
+    setSeleccionados([]);
+    setSolicitantes([]);
+    setSolicitantesLoading(true);
+    try {
+      const data = await oposicionesService.getSolicitantes(item.oposicion_id);
+      setSolicitantes(data.map((s) => ({ usuario_id: Number(s.usuario_id), email: s.email })));
+    } catch {
+      notify.error('No se pudieron cargar los alumnos que la solicitaron');
+    } finally {
+      setSolicitantesLoading(false);
+    }
+  };
+
+  const cerrarDescartar = () => {
+    setDescartarItem(null);
+    setSeleccionados([]);
+    setSolicitantes([]);
+  };
+
+  const handleDescartar = async (todos: boolean) => {
+    if (!descartarItem) return;
+    if (!todos && seleccionados.length === 0) return;
+    setDescartando(true);
+    try {
+      const r = await revisionesService.descartar(
+        descartarItem.temario_id,
+        todos ? { todos: true } : { usuarioIds: seleccionados }
+      );
+      if (r.sigue_en_revision) {
+        notify.success(`Alumnos quitados. La revisión sigue con ${r.solicitantes_restantes} alumno(s).`);
+        setSolicitantes((prev) => prev.filter((s) => !seleccionados.includes(s.usuario_id)));
+        setSeleccionados([]);
+      } else {
+        notify.success('Revisión descartada: ya no aparece en Revisión Manual.');
+        setItems((prev) => prev.filter((i) => i.temario_id !== descartarItem.temario_id));
+        cerrarDescartar();
+      }
+    } catch {
+      notify.error('No se pudo descartar la revisión');
+    } finally {
+      setDescartando(false);
+    }
+  };
 
   const openReasignar = (item: RevisionManualItem) => {
     setReasignarItem(item);
@@ -481,6 +536,16 @@ const RevisionManual: React.FC = () => {
                     Reasignar
                   </Button>
                 )}
+                {isAdmin && (
+                  <Button
+                    danger
+                    icon={<StopOutlined />}
+                    onClick={() => openDescartar(item)}
+                    className="btn-descartar-revision"
+                  >
+                    Descartar
+                  </Button>
+                )}
               </div>
             </motion.div>
           ))}
@@ -714,6 +779,57 @@ const RevisionManual: React.FC = () => {
             options={profesores.map((p) => ({ value: p.id, label: `${p.nombre} — ${p.especialidad}` }))}
           />
         </ConfigProvider>
+      </Modal>
+
+      {/* Modal Descartar revisión / quitar alumnos (solo admin) */}
+      <Modal
+        title={`Descartar revisión${descartarItem ? ` — ${descartarItem.oposicion_nombre}` : ''}`}
+        open={!!descartarItem}
+        onCancel={cerrarDescartar}
+        className="rm-modal"
+        width={520}
+        footer={[
+          <Button key="cancelar" onClick={cerrarDescartar}>Cancelar</Button>,
+          <Button
+            key="quitar"
+            danger
+            disabled={seleccionados.length === 0}
+            loading={descartando}
+            onClick={() => handleDescartar(false)}
+          >
+            Quitar seleccionados ({seleccionados.length})
+          </Button>,
+          <Popconfirm
+            key="todo"
+            title="¿Descartar la revisión completa?"
+            description="Se quitan todos los alumnos y la revisión sale de la lista. La oposición y sus recursos se conservan."
+            okText="Descartar"
+            okButtonProps={{ danger: true }}
+            cancelText="Cancelar"
+            onConfirm={() => handleDescartar(true)}
+          >
+            <Button type="primary" danger loading={descartando}>Descartar revisión completa</Button>
+          </Popconfirm>,
+        ]}
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="Marca los alumnos que la solicitaron por error. Si quitas a todos, la revisión sale de la lista."
+        />
+        {solicitantesLoading ? (
+          <div style={{ textAlign: 'center', padding: 24 }}><Spin /></div>
+        ) : solicitantes.length === 0 ? (
+          <p style={{ color: '#4a5568' }}>Ningún alumno tiene esta oposición solicitada.</p>
+        ) : (
+          <Checkbox.Group
+            style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+            value={seleccionados}
+            onChange={(v) => setSeleccionados(v as number[])}
+            options={solicitantes.map((s) => ({ value: s.usuario_id, label: s.email }))}
+          />
+        )}
       </Modal>
 
       {/* Modal Detalle de la Oposición (igual que en Oposiciones) */}

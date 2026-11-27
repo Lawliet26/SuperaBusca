@@ -469,7 +469,7 @@ const AdminBandejaBoletines: React.FC = () => {
         </div>
         <div className="filters-content">
           <Input
-            placeholder="Buscar por referencia, boletín, provincia..."
+            placeholder="Buscar por organismo, categoría, referencia, boletín, provincia..."
             prefix={<SearchOutlined />}
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}

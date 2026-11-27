@@ -108,5 +108,24 @@ export const revisionesService = {
       comentarios,
       rol
     });
+  },
+
+  // Quita alumnos de una revisión manual (solo admin). Sin alumnos, o con todos=true,
+  // la revisión sale de la lista; la oposición y sus recursos se conservan.
+  async descartar(
+    temarioId: number,
+    opciones: { usuarioIds: number[] } | { todos: true }
+  ): Promise<{ sigue_en_revision: boolean; solicitantes_restantes: number }> {
+    const body = 'todos' in opciones
+      ? { temario_id: temarioId, todos: true }
+      : { temario_id: temarioId, usuario_ids: opciones.usuarioIds };
+    const response = await api.post<{ success: boolean; sigue_en_revision: boolean; solicitantes_restantes: number }>(
+      '/descartar-revision',
+      body
+    );
+    return {
+      sigue_en_revision: !!response.data.sigue_en_revision,
+      solicitantes_restantes: Number(response.data.solicitantes_restantes) || 0,
+    };
   }
 };

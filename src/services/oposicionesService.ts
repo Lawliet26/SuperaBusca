@@ -221,10 +221,10 @@ export const oposicionesService = {
     }
   },
 
-  // Lista de estudiantes que solicitaron el temario de una oposición (nº + email).
-  async getSolicitantes(oposicionId: number): Promise<{ num: number; email: string }[]> {
+  // Lista de estudiantes que solicitaron el temario de una oposición (nº + id + email). Solo admin.
+  async getSolicitantes(oposicionId: number): Promise<{ num: number; usuario_id: number; email: string }[]> {
     try {
-      const response = await api.post<{ num: number; email: string }[]>(
+      const response = await api.post<{ num: number; usuario_id: number; email: string }[]>(
         '/solicitantes-temario',
         { oposicion_id: oposicionId }
       );
