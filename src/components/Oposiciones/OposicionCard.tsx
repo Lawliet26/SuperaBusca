@@ -47,6 +47,8 @@ const OposicionCard: React.FC<OposicionCardProps> = ({ oposicion, index, onSolic
   const tipo = tipoConfig[oposicion.tipo] ?? tipoConfig.Oferta;
   const isOferta = oposicion.tipo === 'Oferta';
   const hasTemario = oposicion.tieneTemarioListo;
+  // Concurso de méritos: no hay examen, así que no hay temario que solicitar.
+  const esConcurso = oposicion.sistemaAcceso === 'Concurso';
   // Convocatoria: fondo navy un poco más claro; Oferta: más oscuro
   const cardBg = isOferta ? '#0b192e' : '#17314f';
 
@@ -180,6 +182,17 @@ const OposicionCard: React.FC<OposicionCardProps> = ({ oposicion, index, onSolic
 
         {/* CTA */}
         <div style={{ marginTop: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          {esConcurso ? (
+            <Tooltip title="Se accede por concurso de méritos, sin examen: no hay temario que preparar">
+              <span style={{
+                display: 'inline-flex', alignItems: 'center', gap: 6,
+                color: '#D0E4F7', border: '1px solid rgba(208,228,247,0.25)',
+                borderRadius: 8, padding: '7px 14px', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap',
+              }}>
+                Por concurso · sin examen
+              </span>
+            </Tooltip>
+          ) : (
           <Tooltip title={isOferta ? 'Disponible cuando se publique la convocatoria' : ''}>
             <button
               onClick={handleButtonClick}
@@ -200,6 +213,7 @@ const OposicionCard: React.FC<OposicionCardProps> = ({ oposicion, index, onSolic
               {hasTemario ? 'Ver Convocatoria' : 'Solicitar Temario'}
             </button>
           </Tooltip>
+          )}
 
           <span style={{
             display: 'inline-flex', alignItems: 'center', gap: 4,

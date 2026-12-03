@@ -17,6 +17,8 @@ export interface Oposicion {
   nombre_municipio?: string;
   municipio_id?: number;
   convocante?: string;
+  // 016: 'Oposición' | 'Concurso-oposición' | 'Concurso'. Con 'Concurso' no hay temario que solicitar.
+  sistemaAcceso?: string;
 }
 
 
@@ -96,6 +98,7 @@ export interface OposicionAdmin {
   observaciones?: string;
   ccaa?: string;
   compania?: string;
+  sistema_acceso?: string;
 }
 export interface Categoria {
   id: number;

@@ -61,6 +61,10 @@ export interface HallazgoBandeja {
   posibles_duplicados?: PosibleDuplicado[];
   /** Portales que ya figuran en fichas de este organismo. */
   portales_conocidos?: string[];
+  /** Plazas para priorizar: con varias unidades, su total (la ficha nunca las suma). */
+  plazas_total?: number | null;
+  /** Desglose cuando hay varias unidades, p. ej. "3+2+2". */
+  plazas_detalle?: string | null;
   total_count?: string;
 }
 
@@ -145,6 +149,7 @@ export interface BandejaFilters {
   sin_personales?: boolean;
   conocido?: 'si' | 'no';
   search?: string;
+  orden?: 'fecha' | 'plazas';
   limit?: number;
   offset?: number;
 }
@@ -192,21 +197,63 @@ const parseIntArray = (value: unknown): number[] | null => {
   return null;
 };
 
-const normalizeHallazgo = (h: HallazgoBandeja): HallazgoBandeja => ({
-  ...h,
-  id: Number(h.id),
-  paginas_categoria: parseIntArray(h.paginas_categoria),
-  conocido_en: parseJson<FichaConocida[]>(h.conocido_en, []),
-  paginas_ia: parseIntArray(h.paginas_ia),
-  sugerencia_ia: parseJson<SugerenciaIA | null>(h.sugerencia_ia, null),
-  verificacion_ia: parseJson<VerificacionIA | null>(h.verificacion_ia, null),
-  enlaces_ia: parseJson<string[]>(h.enlaces_ia, []),
-  complemento_ia: parseJson<ComplementoIA | null>(h.complemento_ia, null),
-  candidatos_ia: parseJson<CandidatoIA[] | null>(h.candidatos_ia, null),
-  posibles_fichas: parseJson<PosibleFicha[]>(h.posibles_fichas, []),
-  posibles_duplicados: parseJson<PosibleDuplicado[]>(h.posibles_duplicados, []),
-  portales_conocidos: parseJson<string[]>(h.portales_conocidos, []),
-});
+// La bandeja también recibe filas cargadas fuera de la VM: cada JSON se valida por forma
+// antes de pintarlo, para que un dato con otra estructura no tumbe la pantalla.
+const isObj = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === 'object' && !Array.isArray(x);
+const arr = <T,>(x: unknown, keep: (v: unknown) => boolean): T[] => (Array.isArray(x) ? (x.filter(keep) as T[]) : []);
+const isStr = (v: unknown) => typeof v === 'string';
+
+const cleanVerificacion = (x: unknown): VerificacionIA | null => {
+  if (!isObj(x) || typeof x.estado !== 'string') return null;
+  return {
+    estado: x.estado as VerificacionIA['estado'],
+    campos: isObj(x.campos) ? (x.campos as VerificacionIA['campos']) : {},
+    motivos: arr<string>(x.motivos, isStr),
+  };
+};
+
+const cleanComplemento = (x: unknown): ComplementoIA | null => {
+  if (!isObj(x) || !isObj(x.campos)) return null;
+  const campos: ComplementoIA['campos'] = {};
+  for (const [k, v] of Object.entries(x.campos)) {
+    if (isObj(v) && v.valor != null) campos[k as keyof ComplementoIA['campos']] = { valor: String(v.valor), pagina: Number(v.pagina) || 0 };
+  }
+  return { fuente: typeof x.fuente === 'string' ? x.fuente : '', campos };
+};
+
+const cleanCandidatos = (x: unknown): CandidatoIA[] | null => {
+  if (!Array.isArray(x)) return null;
+  return x.filter(isObj).map((c) => ({
+    category: c.category === 'auxiliar administrativo' ? 'auxiliar administrativo' : 'administrativo',
+    turn: (typeof c.turn === 'string' ? c.turn : 'por_verificar') as CandidatoIA['turn'],
+    seats: typeof c.seats === 'number' ? c.seats : null,
+    record_type: (typeof c.record_type === 'string' ? c.record_type : 'por_verificar') as CandidatoIA['record_type'],
+    selection_method: (typeof c.selection_method === 'string' ? c.selection_method : 'por_verificar') as CandidatoIA['selection_method'],
+    group: (typeof c.group === 'string' ? c.group : null) as CandidatoIA['group'],
+    facts: arr<{ field: string; page: number }>(c.facts, (f) => isObj(f) && typeof f.field === 'string' && typeof f.page === 'number'),
+  }));
+};
+
+const normalizeHallazgo = (h: HallazgoBandeja): HallazgoBandeja => {
+  const sugerencia = parseJson<unknown>(h.sugerencia_ia, null);
+  return {
+    ...h,
+    id: Number(h.id),
+    paginas_categoria: parseIntArray(h.paginas_categoria),
+    conocido_en: arr<FichaConocida>(parseJson<unknown>(h.conocido_en, []), isObj),
+    paginas_ia: parseIntArray(h.paginas_ia),
+    sugerencia_ia: isObj(sugerencia) ? (sugerencia as unknown as SugerenciaIA) : null,
+    verificacion_ia: cleanVerificacion(parseJson<unknown>(h.verificacion_ia, null)),
+    enlaces_ia: arr<string>(parseJson<unknown>(h.enlaces_ia, []), isStr),
+    complemento_ia: cleanComplemento(parseJson<unknown>(h.complemento_ia, null)),
+    candidatos_ia: cleanCandidatos(parseJson<unknown>(h.candidatos_ia, null)),
+    posibles_fichas: arr<PosibleFicha>(parseJson<unknown>(h.posibles_fichas, []), isObj),
+    posibles_duplicados: arr<PosibleDuplicado>(parseJson<unknown>(h.posibles_duplicados, []), isObj),
+    portales_conocidos: arr<string>(parseJson<unknown>(h.portales_conocidos, []), isStr),
+    plazas_total: h.plazas_total == null || Number.isNaN(Number(h.plazas_total)) ? null : Number(h.plazas_total),
+    plazas_detalle: typeof h.plazas_detalle === 'string' ? h.plazas_detalle : null,
+  };
+};
 
 export const bandejaBoletinesService = {
   async getHallazgos(filters: BandejaFilters = {}): Promise<{ data: HallazgoBandeja[]; total: number }> {
@@ -223,6 +270,7 @@ export const bandejaBoletinesService = {
       if (filters.sin_personales) params.sin_personales = 1;
       if (filters.conocido) params.conocido = filters.conocido;
       if (filters.search) params.search = filters.search;
+      if (filters.orden === 'plazas') params.orden = 'plazas';
       const response = await api.get<HallazgoBandeja[]>('/bandeja-boletines', { params });
       const total = response.data.length > 0 && response.data[0].total_count
         ? parseInt(response.data[0].total_count)

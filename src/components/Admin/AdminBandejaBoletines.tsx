@@ -82,6 +82,7 @@ const AdminBandejaBoletines: React.FC = () => {
   const [relevantes, setRelevantes] = useState(false);
   const [sinPersonales, setSinPersonales] = useState(true);
   const [conocido, setConocido] = useState<'si' | 'no' | undefined>();
+  const [orden, setOrden] = useState<'fecha' | 'plazas'>('fecha');
   const [searchText, setSearchText] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -131,6 +132,7 @@ const AdminBandejaBoletines: React.FC = () => {
         sin_personales: sinPersonales,
         conocido,
         search: search || undefined,
+        orden,
         limit: pageSize,
         offset: (page - 1) * pageSize,
       });
@@ -145,7 +147,7 @@ const AdminBandejaBoletines: React.FC = () => {
   };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { loadHallazgos(); }, [estado, sourceId, rango, relevantes, sinPersonales, conocido, search, page, pageSize]);
+  useEffect(() => { loadHallazgos(); }, [estado, sourceId, rango, relevantes, sinPersonales, conocido, search, orden, page, pageSize]);
 
   const recargarTodo = () => { loadHallazgos(); loadBoletines(); };
 
@@ -155,28 +157,30 @@ const AdminBandejaBoletines: React.FC = () => {
     setAPromover(h);
     // Territorio del boletín + borrador de la IA si lo hay. La persona verifica y corrige.
     const s = h.sugerencia_ia?.es_relevante ? h.sugerencia_ia : null;
+    // Solo textos y números llegan al formulario: un valor con otra forma se deja vacío.
+    const txt = (x: unknown) => (typeof x === 'string' ? x : undefined);
     const plazo = s && (s.plazo_inicio || s.plazo_fin)
       ? `Plazo según IA: ${s.plazo_inicio ? dayjs(s.plazo_inicio).format('DD/MM/YYYY') : '?'} – ${s.plazo_fin ? dayjs(s.plazo_fin).format('DD/MM/YYYY') : '?'}`
       : '';
     const c = s ? h.complemento_ia : null;
     const enlaceConfirmado = h.verificacion_ia?.campos?.fuente_oficial === 'ok' ? h.enlaces_ia?.[0] : undefined;
     form.setFieldsValue({
-      sistema_selectivo: c?.campos.sistema_selectivo?.valor ?? s?.sistema ?? '',
+      sistema_selectivo: c?.campos.sistema_selectivo?.valor ?? txt(s?.sistema) ?? '',
       turno: c?.campos.turno?.valor ?? '',
       plazo_solicitud: c?.campos.plazo_solicitud?.valor ?? '',
-      bases_url: c?.fuente ?? enlaceConfirmado ?? '',
+      bases_url: c?.fuente || enlaceConfirmado || '',
       portal_url: h.portales_conocidos?.[0] ?? '',
       tipo_registro: s?.tipo_registro === 'oferta' || s?.tipo_registro === 'convocatoria' ? s.tipo_registro : undefined,
-      organismo: s?.organismo ?? '',
-      cuerpo_categoria: s?.cuerpo_categoria ?? undefined,
-      provincia: s?.provincia ?? h.provincia ?? undefined,
-      municipio: s?.municipio ?? undefined,
-      ccaa: s?.ccaa ?? h.ccaa ?? undefined,
+      organismo: txt(s?.organismo) ?? '',
+      cuerpo_categoria: txt(s?.cuerpo_categoria),
+      provincia: txt(s?.provincia) ?? h.provincia ?? undefined,
+      municipio: txt(s?.municipio),
+      ccaa: txt(s?.ccaa) ?? h.ccaa ?? undefined,
       convocante: '',
-      acceso: c?.campos.acceso?.valor ?? s?.acceso ?? undefined,
+      acceso: c?.campos.acceso?.valor ?? txt(s?.acceso),
       estado: 'por verificar',
-      plazas_num: s?.plazas_num ?? undefined,
-      nota: [s?.resumen, plazo].filter(Boolean).join(' · ').slice(0, 500),
+      plazas_num: typeof s?.plazas_num === 'number' ? s.plazas_num : undefined,
+      nota: [txt(s?.resumen), plazo].filter(Boolean).join(' · ').slice(0, 500),
     });
   };
 
@@ -313,6 +317,20 @@ const AdminBandejaBoletines: React.FC = () => {
           </Text>
         </Space>
       ),
+    },
+    {
+      title: 'Plazas',
+      key: 'plazas',
+      width: 90,
+      align: 'center',
+      render: (_, h) => h.plazas_total == null
+        ? <Text type="secondary">—</Text>
+        : (
+          <Tooltip title={h.plazas_detalle ? `Varias unidades (${h.plazas_detalle}): total solo para priorizar, la ficha no las suma` : undefined}>
+            <Text strong>{h.plazas_total}</Text>
+            {h.plazas_detalle && <div><Text type="secondary" style={{ fontSize: 11 }}>{h.plazas_detalle}</Text></div>}
+          </Tooltip>
+        ),
     },
     {
       title: 'Señales',
@@ -509,6 +527,12 @@ const AdminBandejaBoletines: React.FC = () => {
             className="filter-select-sm"
             options={[{ value: 'no', label: 'Solo nuevos' }, { value: 'si', label: 'Ya en una ficha' }]}
           />
+          <Select
+            value={orden}
+            onChange={(val) => { setOrden(val); setPage(1); }}
+            className="filter-select-sm"
+            options={[{ value: 'fecha', label: 'Más recientes primero' }, { value: 'plazas', label: 'Más plazas primero' }]}
+          />
           <Space>
             <Switch checked={relevantes} onChange={(c) => { setRelevantes(c); setPage(1); }} />
             <Text>Solo los que mencionan la categoría</Text>
@@ -653,7 +677,7 @@ const AdminBandejaBoletines: React.FC = () => {
                     return (
                       <div key={i}>
                         <strong>{c.seats ?? '?'} {c.category === 'auxiliar administrativo' ? 'Auxiliar Administrativo' : 'Administrativo'}</strong>
-                        {' · '}{TURNO_IA[c.turn]} · {SISTEMA_IA[c.selection_method]} · {c.record_type.replace('_', ' ')}
+                        {' · '}{TURNO_IA[c.turn] ?? c.turn} · {SISTEMA_IA[c.selection_method] ?? c.selection_method} · {String(c.record_type ?? '').replace('_', ' ')}
                         {page ? <>{' '}<a href={`${p.url}#page=${page}`} target="_blank" rel="noopener noreferrer">(pág. {page})</a></> : null}
                       </div>
                     );

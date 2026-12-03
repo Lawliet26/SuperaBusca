@@ -115,7 +115,8 @@ const Oposiciones: React.FC = () => {
           urlBasesOficiales: item.url_bases_oficiales,
           urlConvocatoria: item.url_convocatoria,
           tieneTemarioListo: item.tiene_temario_listo,
-          tipo: item.tipo
+          tipo: item.tipo,
+          sistemaAcceso: item.sistema_acceso
         }));
 
 

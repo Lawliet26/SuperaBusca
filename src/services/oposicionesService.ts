@@ -21,6 +21,7 @@ interface OposicionAPI {
   observaciones?: string;
   ccaa?: string;
   convocante?: string;
+  sistema_acceso?: string;
   total_count?: string;
   total_estudiantes?: string;
 }
@@ -182,7 +183,8 @@ export const oposicionesService = {
         fecha_fin: item.fecha_fin,
         observaciones: item.observaciones,
         ccaa: item.ccaa,
-        compania: item.compania
+        compania: item.compania,
+        sistema_acceso: item.sistema_acceso
       }));
 
       return { data: mappedData, total: totalCount };

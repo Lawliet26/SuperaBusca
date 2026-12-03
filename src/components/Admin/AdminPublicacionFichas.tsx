@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Table, Button, Space, Tag, Input, Select, Modal, Form, InputNumber, Switch,
   Typography, Card, Spin, Tooltip, Segmented, Alert, Popconfirm, Descriptions, Empty,
-  ConfigProvider, theme, Row, Col,
+  ConfigProvider, theme, Row, Col, DatePicker,
 } from 'antd';
 import {
   ReloadOutlined, SearchOutlined, FilterOutlined, CheckCircleOutlined,
@@ -18,6 +18,7 @@ import {
   SituacionFicha,
   OrigenTabla,
   EnlaceFicha,
+  SISTEMAS_ACCESO,
 } from '../../services/fichasPublicacionService';
 import { provinciasService, Provincia } from '../../services/provinciasService';
 import { municipiosService, Municipio } from '../../services/municipiosService';
@@ -152,8 +153,18 @@ const AdminPublicacionFichas: React.FC = () => {
       categoria_id: f.aprobacion_categoria_id ?? f.propuesta_categoria_id ?? undefined,
       titulo: f.aprobacion_titulo ?? f.propuesta_titulo ?? '',
       sincronizar: f.aprobacion_sincronizar ?? true,
+      // 016: la propuesta ya incluye la última aprobación, si la hay
+      sistema_acceso: f.propuesta_sistema_acceso ?? undefined,
+      fecha_fin: f.propuesta_fecha_fin ? dayjs(f.propuesta_fecha_fin) : undefined,
+      fecha_convocatoria: f.propuesta_fecha_convocatoria ? dayjs(f.propuesta_fecha_convocatoria) : undefined,
+      url_bases: f.propuesta_url_bases ?? '',
+      url_convocatoria: f.propuesta_url_convocatoria ?? '',
+      observaciones: f.propuesta_observaciones ?? '',
     });
   };
+
+  const dia = (d?: dayjs.Dayjs | null) => (d ? d.format('YYYY-MM-DD') : null);
+  const texto = (s?: string | null) => (s ?? '').trim() || null;
 
   const cerrarRevision = () => { setFichaActual(null); form.resetFields(); };
 
@@ -180,6 +191,12 @@ const AdminPublicacionFichas: React.FC = () => {
         categoria_id: override(v.categoria_id, f.propuesta_categoria_id),
         titulo: override(titulo || null, f.propuesta_titulo),
         sincronizar: v.sincronizar,
+        sistema_acceso: override(v.sistema_acceso, f.propuesta_sistema_acceso ?? null),
+        fecha_fin: override(dia(v.fecha_fin), f.propuesta_fecha_fin?.slice(0, 10) ?? null),
+        fecha_convocatoria: override(dia(v.fecha_convocatoria), f.propuesta_fecha_convocatoria?.slice(0, 10) ?? null),
+        url_bases: override(texto(v.url_bases), f.propuesta_url_bases),
+        url_convocatoria: override(texto(v.url_convocatoria), f.propuesta_url_convocatoria),
+        observaciones: texto(v.observaciones),
       });
       notify.success(`Ficha ${f.origen_id} publicada (oposición #${oposicion_id})`);
       cerrarRevision();
@@ -569,8 +586,44 @@ const AdminPublicacionFichas: React.FC = () => {
                   </Form.Item>
                 </Col>
               </Row>
+              <Row gutter={16}>
+                <Col xs={24} sm={8}>
+                  <Form.Item
+                    name="sistema_acceso"
+                    label="Sistema de acceso"
+                    tooltip="Con «Concurso» (méritos, sin examen) la app no muestra el botón «Solicitar temario»."
+                  >
+                    <Select allowClear placeholder="Sin indicar" options={SISTEMAS_ACCESO.map((s) => ({ value: s, label: s }))} />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={8}>
+                  <Form.Item name="fecha_convocatoria" label="Fecha de convocatoria">
+                    <DatePicker format="DD/MM/YYYY" style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={8}>
+                  <Form.Item name="fecha_fin" label="Fin de plazo">
+                    <DatePicker format="DD/MM/YYYY" style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+              </Row>
+              <Row gutter={16}>
+                <Col xs={24} sm={12}>
+                  <Form.Item name="url_bases" label="Enlace a las bases" rules={[{ type: 'url', message: 'Enlace no válido' }, { max: 500 }]}>
+                    <Input placeholder="https://…" />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={12}>
+                  <Form.Item name="url_convocatoria" label="Enlace a la convocatoria" rules={[{ type: 'url', message: 'Enlace no válido' }]}>
+                    <Input placeholder="https://…" />
+                  </Form.Item>
+                </Col>
+              </Row>
               <Form.Item name="titulo" label="Título en el catálogo" rules={[{ max: 255 }]}>
                 <Input placeholder={f.propuesta_titulo ?? ''} />
+              </Form.Item>
+              <Form.Item name="observaciones" label="Observaciones" rules={[{ max: 2000 }]}>
+                <Input.TextArea rows={2} placeholder="Opcional: se muestra en el detalle de la oposición" />
               </Form.Item>
               <Form.Item
                 name="sincronizar"

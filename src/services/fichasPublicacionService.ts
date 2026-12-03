@@ -54,8 +54,15 @@ export interface FichaPublicacion {
   oposicion_id: number | null;
   sincronizado_en: string | null;
   situacion: SituacionFicha;
+  // 016: sistema de acceso y campos editables al publicar
+  propuesta_sistema_acceso?: SistemaAcceso | null;
+  propuesta_fecha_convocatoria?: string | null;
+  propuesta_observaciones?: string | null;
   total_count?: string;
 }
+
+export type SistemaAcceso = 'Oposición' | 'Concurso-oposición' | 'Concurso';
+export const SISTEMAS_ACCESO: SistemaAcceso[] = ['Oposición', 'Concurso-oposición', 'Concurso'];
 
 export interface FichasFilters {
   situacion?: SituacionFicha;
@@ -77,6 +84,12 @@ export interface PublicarFichaPayload {
   categoria_id: number | null;
   titulo: string | null;
   sincronizar: boolean;
+  sistema_acceso: SistemaAcceso | null;
+  fecha_fin: string | null; // YYYY-MM-DD
+  fecha_convocatoria: string | null; // YYYY-MM-DD
+  url_bases: string | null;
+  url_convocatoria: string | null;
+  observaciones: string | null;
 }
 
 export interface CandidatoConciliacion {
