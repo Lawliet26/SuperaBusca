@@ -55,6 +55,8 @@ export interface HallazgoBandeja {
   complemento_ia?: ComplementoIA | null;
   /** Unidades del extractor de Nico: una por categoría y turno, con la página de cada dato. */
   candidatos_ia?: CandidatoIA[] | null;
+  /** 017: ficha oficial del convocante (bases, temario, plazos, hitos) encontrada por la VM. Propuesta, no hecho. */
+  ficha_oficial?: FichaOficial | null;
   /** Fichas del mismo organismo y categoría: aviso, la persona decide. */
   posibles_fichas?: PosibleFicha[];
   /** Otros avisos del mismo organismo y categoría en la bandeja. */
@@ -76,6 +78,25 @@ export interface CandidatoIA {
   selection_method: 'oposicion' | 'concurso_oposicion' | 'concurso_meritos' | 'por_verificar';
   group: '1' | '2' | '3' | null;
   facts: { field: string; page: number }[];
+}
+
+export type RolFicha = 'ficha' | 'portal' | 'bases' | 'temario' | 'convocatoria' | 'oferta' | 'portal_solicitud'
+  | 'listas_provisionales' | 'listas_definitivas' | 'plantillas_provisionales' | 'aprobados' | 'resoluciones' | 'publicaciones';
+
+export interface HitoFicha {
+  kind: 'bases' | 'temario' | 'plazo_instancias' | 'fecha_examen' | 'lista_definitiva';
+  page: number;
+  date?: string;
+  time?: string;
+  days?: number;
+  day_type?: string;
+}
+
+export interface FichaOficial {
+  estado: 'collected_verified_source_drafts' | 'partial_requires_review' | 'not_attempted';
+  enlaces: Partial<Record<RolFicha, string[]>>;
+  hitos: HitoFicha[];
+  pendientes: string[];
 }
 
 export interface ComplementoIA {
@@ -234,6 +255,21 @@ const cleanCandidatos = (x: unknown): CandidatoIA[] | null => {
   }));
 };
 
+const cleanFicha = (x: unknown): FichaOficial | null => {
+  if (!isObj(x) || !isObj(x.enlaces)) return null;
+  const enlaces: FichaOficial['enlaces'] = {};
+  for (const [k, v] of Object.entries(x.enlaces)) {
+    const urls = arr<string>(v, (u) => typeof u === 'string' && u.startsWith('https://'));
+    if (urls.length) enlaces[k as RolFicha] = urls;
+  }
+  return {
+    estado: (typeof x.estado === 'string' ? x.estado : 'not_attempted') as FichaOficial['estado'],
+    enlaces,
+    hitos: arr<HitoFicha>(x.hitos, (h) => isObj(h) && typeof h.kind === 'string' && typeof h.page === 'number'),
+    pendientes: arr<string>(x.pendientes, isStr),
+  };
+};
+
 const normalizeHallazgo = (h: HallazgoBandeja): HallazgoBandeja => {
   const sugerencia = parseJson<unknown>(h.sugerencia_ia, null);
   return {
@@ -247,6 +283,7 @@ const normalizeHallazgo = (h: HallazgoBandeja): HallazgoBandeja => {
     enlaces_ia: arr<string>(parseJson<unknown>(h.enlaces_ia, []), isStr),
     complemento_ia: cleanComplemento(parseJson<unknown>(h.complemento_ia, null)),
     candidatos_ia: cleanCandidatos(parseJson<unknown>(h.candidatos_ia, null)),
+    ficha_oficial: cleanFicha(parseJson<unknown>(h.ficha_oficial, null)),
     posibles_fichas: arr<PosibleFicha>(parseJson<unknown>(h.posibles_fichas, []), isObj),
     posibles_duplicados: arr<PosibleDuplicado>(parseJson<unknown>(h.posibles_duplicados, []), isObj),
     portales_conocidos: arr<string>(parseJson<unknown>(h.portales_conocidos, []), isStr),

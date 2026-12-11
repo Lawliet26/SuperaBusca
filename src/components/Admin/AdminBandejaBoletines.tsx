@@ -33,6 +33,16 @@ const SISTEMA_IA: Record<string, string> = {
   oposicion: 'oposición', concurso_oposicion: 'concurso-oposición', concurso_meritos: 'concurso de méritos', por_verificar: 'sistema por verificar',
 };
 
+const ROL_FICHA: Record<string, string> = {
+  ficha: 'Ficha del proceso', portal: 'Portal de empleo', bases: 'Bases', temario: 'Temario', convocatoria: 'Convocatoria',
+  oferta: 'Oferta (OEP)', portal_solicitud: 'Solicitud', listas_provisionales: 'Lista provisional', listas_definitivas: 'Lista definitiva',
+  plantillas_provisionales: 'Plantillas de respuestas', aprobados: 'Aprobados', resoluciones: 'Resoluciones', publicaciones: 'Otras publicaciones',
+};
+const HITO_FICHA: Record<string, string> = {
+  bases: 'Bases en este anuncio', temario: 'Temario en este anuncio', plazo_instancias: 'Plazo de instancias',
+  fecha_examen: 'Fecha de examen', lista_definitiva: 'Lista definitiva',
+};
+
 const ESTADO_INFO: Record<EstadoRevision, { label: string; color: string }> = {
   pendiente: { label: 'Pendiente', color: 'gold' },
   promovido: { label: 'Promovido', color: 'green' },
@@ -79,7 +89,8 @@ const AdminBandejaBoletines: React.FC = () => {
   const [estado, setEstado] = useState<EstadoRevision | undefined>('pendiente');
   const [sourceId, setSourceId] = useState<string | undefined>();
   const [rango, setRango] = useState<[Dayjs | null, Dayjs | null] | null>([dayjs().subtract(7, 'day'), null]);
-  const [relevantes, setRelevantes] = useState(false);
+  // 11.291 avisos del 25/11 al 03/12: 6.438 no mencionan Administrativo/Auxiliar. Por defecto solo los que sí.
+  const [relevantes, setRelevantes] = useState(true);
   const [sinPersonales, setSinPersonales] = useState(true);
   const [conocido, setConocido] = useState<'si' | 'no' | undefined>();
   const [orden, setOrden] = useState<'fecha' | 'plazas'>('fecha');
@@ -164,12 +175,15 @@ const AdminBandejaBoletines: React.FC = () => {
       : '';
     const c = s ? h.complemento_ia : null;
     const enlaceConfirmado = h.verificacion_ia?.campos?.fuente_oficial === 'ok' ? h.enlaces_ia?.[0] : undefined;
+    const fo = s ? h.ficha_oficial : null;
+    const plazoHito = fo?.hitos.find((x) => x.kind === 'plazo_instancias');
     form.setFieldsValue({
       sistema_selectivo: c?.campos.sistema_selectivo?.valor ?? txt(s?.sistema) ?? '',
       turno: c?.campos.turno?.valor ?? '',
-      plazo_solicitud: c?.campos.plazo_solicitud?.valor ?? '',
-      bases_url: c?.fuente || enlaceConfirmado || '',
-      portal_url: h.portales_conocidos?.[0] ?? '',
+      plazo_solicitud: c?.campos.plazo_solicitud?.valor
+        ?? (plazoHito?.days ? `${plazoHito.days} días ${plazoHito.day_type ?? ''}`.trim() : ''),
+      bases_url: fo?.enlaces.bases?.[0] || c?.fuente || enlaceConfirmado || '',
+      portal_url: fo?.enlaces.ficha?.[0] || fo?.enlaces.portal?.[0] || h.portales_conocidos?.[0] || '',
       tipo_registro: s?.tipo_registro === 'oferta' || s?.tipo_registro === 'convocatoria' ? s.tipo_registro : undefined,
       organismo: txt(s?.organismo) ?? '',
       cuerpo_categoria: txt(s?.cuerpo_categoria),
@@ -682,6 +696,36 @@ const AdminBandejaBoletines: React.FC = () => {
                       </div>
                     );
                   })}
+                />
+              )}
+              {!!p.ficha_oficial && (Object.keys(p.ficha_oficial.enlaces).length > 0 || p.ficha_oficial.hitos.length > 0) && (
+                <Alert
+                  type={p.ficha_oficial.estado === 'collected_verified_source_drafts' ? 'success' : 'info'}
+                  showIcon
+                  style={{ marginBottom: 16 }}
+                  title="Ficha oficial del organismo (encontrada por la VM, verifícala)"
+                  description={
+                    <>
+                      {(Object.entries(p.ficha_oficial.enlaces) as [string, string[]][]).map(([rol, urls]) => (
+                        <div key={rol}>
+                          <strong>{ROL_FICHA[rol] ?? rol}:</strong>{' '}
+                          {urls.map((u, i) => (
+                            <a key={u} href={u} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>
+                              <LinkOutlined /> {urls.length > 1 ? `enlace ${i + 1}` : 'abrir'}
+                            </a>
+                          ))}
+                        </div>
+                      ))}
+                      {p.ficha_oficial.hitos.map((x, i) => (
+                        <div key={`h${i}`}>
+                          <strong>{HITO_FICHA[x.kind] ?? x.kind}:</strong>{' '}
+                          {[x.date ? dayjs(x.date).format('DD/MM/YYYY') : null, x.time,
+                            x.days ? `${x.days} días ${x.day_type ?? ''}` : null].filter(Boolean).join(' · ')}
+                          {' '}<a href={`${p.url}#page=${x.page}`} target="_blank" rel="noopener noreferrer">(pág. {x.page})</a>
+                        </div>
+                      ))}
+                    </>
+                  }
                 />
               )}
               {!!p.complemento_ia && Object.keys(p.complemento_ia.campos).length > 0 && (
