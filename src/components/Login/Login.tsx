@@ -104,7 +104,7 @@ const Login: React.FC = () => {
           </motion.h1>
 
           <motion.p className="login-subtitle" variants={itemVariants}>
-            Sistema de Revisión de Oposiciones
+            Buscador de ofertas y convocatorias de empleo público
           </motion.p>
 
           <motion.div variants={itemVariants} style={{ width: '100%' }}>
