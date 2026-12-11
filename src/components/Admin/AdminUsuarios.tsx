@@ -574,6 +574,7 @@ const AdminUsuarios: React.FC<AdminUsuariosProps> = ({ onGestionarOposicion, sea
             <Form.Item
               name="password"
               label="Contraseña"
+              normalize={(v?: string) => (v ?? '').trim()}
               rules={[
                 { required: true, message: 'La contraseña es obligatoria' },
                 { min: 8, message: 'Mínimo 8 caracteres' },
@@ -643,6 +644,7 @@ const AdminUsuarios: React.FC<AdminUsuariosProps> = ({ onGestionarOposicion, sea
             <Form.Item
               name="password"
               label="Nueva contraseña"
+              normalize={(v?: string) => (v ?? '').trim()}
               rules={[
                 { required: true, message: 'Ingresa la nueva contraseña' },
                 { min: 8, message: 'Mínimo 8 caracteres' },

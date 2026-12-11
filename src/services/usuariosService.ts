@@ -68,14 +68,19 @@ export const usuariosService = {
   async crearUsuario(payload: CrearUsuarioPayload): Promise<UsuarioAdmin | undefined> {
     const response = await api.post<{ success: boolean; usuario?: UsuarioAdmin }>(
       '/crear-usuario',
-      payload
+      { ...payload, password: payload.password.trim() }
     );
     return response.data?.usuario;
   },
 
-  // Cambiar la contraseña de un usuario (no aplica a administradores).
+  // Cambiar la contraseña de un usuario. Aplica a cualquier usuario cuya
+  // contraseña viva en OpoRadar (admins, profesores y alumnos creados aquí).
+  // Solo un ADMINISTRADOR autenticado puede llamar a este endpoint.
   async cambiarPassword(usuarioId: number, password: string): Promise<void> {
-    await api.post('/cambiar-password', { usuario_id: usuarioId, password });
+    // trim(): un copy/paste arrastra tabs o espacios invisibles y guardaríamos el
+    // hash de una contraseña que después nadie puede tipear. El backend también
+    // hace trim, esto es defensa en profundidad.
+    await api.post('/cambiar-password', { usuario_id: usuarioId, password: password.trim() });
   },
 
   // Actualizar un usuario creado en OpoRadar (pertenece_app = true). El backend
