@@ -73,6 +73,14 @@ const MOTIVOS_IA: Record<string, string> = {
   tipo_registro: 'si es oferta o convocatoria',
   categoria_fuera_de_ambito: 'la categoría no parece de administrativos',
   correccion_de_otra_publicacion: 'parece una corrección de una publicación anterior',
+  posible_seguimiento: 'parece seguimiento de un proceso ya publicado',
+  varias_unidades: 'el documento mezcla varias categorías o turnos',
+  ambito_dudoso: 'la categoría puede no ser administrativa',
+  no_es_oferta: 'puede que no sea una oferta de empleo',
+  evidencia_inconsistent_classification: 'la clasificación de la IA no es coherente',
+  evidencia_unsupported_seat_category_link: 'que las plazas sean de esa categoría',
+  evidencia_unsupported_evidence_quote: 'la cita del documento',
+  evidencia_seats_turn_scope_requires_review: 'el turno de las plazas',
 };
 const textoMotivoIA = (m: string) => MOTIVOS_IA[m] ?? m;
 
@@ -245,6 +253,17 @@ const AdminBandejaBoletines: React.FC = () => {
       notify.error(errorMessage(err, 'No se pudo crear la ficha'));
       return false;
     }
+    // Municipio que no está en el catálogo: se crea antes de publicar para que la oposición lo lleve.
+    const municipio = datos.municipio?.replace(/\s+/g, ' ');
+    if (municipio && !municipios.some((m) => normNombre(m.nombre) === normNombre(municipio))) {
+      try {
+        const nuevo = await municipiosService.createMunicipio(municipio);
+        setMunicipios((prev) => (prev.some((x) => x.id === nuevo.id) ? prev : [...prev, nuevo]));
+      } catch (err) {
+        notify.warning(`Ficha ${creada} creada sin publicar: no se pudo añadir el municipio (${errorMessage(err, 'error')}). Complétala en «Publicar fichas».`);
+        return true;
+      }
+    }
     try {
       const { oposicion_id } = await fichasPublicacionService.publicarFicha(payloadSupera('hallazgos_boletines', creada));
       notify.success(`Ficha ${creada} creada y publicada (oposición #${oposicion_id}).`);
@@ -273,7 +292,7 @@ const AdminBandejaBoletines: React.FC = () => {
     if (ok) { cerrarPromover(); recargarTodo(); }
   };
 
-  // Oferta verificada con sus seis datos (enlace, plazas, tipo, municipio, provincia, comunidad):
+  // Oferta comprobada con sus seis datos (enlace, plazas, tipo, municipio, provincia, comunidad):
   // se publica sin formulario. Si falta alguno, es manual con «Promover».
   const [publicandoOferta, setPublicandoOferta] = useState<number | null>(null);
   const publicarOferta = async (h: HallazgoBandeja) => {
@@ -491,7 +510,7 @@ const AdminBandejaBoletines: React.FC = () => {
         }
         const conocidoYa = h.conocido_en.length > 0;
         const s = h.sugerencia_ia;
-        const resumenOferta = s ? [s.organismo, s.cuerpo_categoria, s.plazas_num ? `${s.plazas_num} plazas` : null, s.provincia]
+        const resumenOferta = s ? [s.organismo, s.cuerpo_categoria, s.plazas_num ? `${s.plazas_num} plazas` : null, s.municipio, s.provincia]
           .filter((x) => typeof x === 'string' || typeof x === 'number').join(' · ') : '';
         return (
           <Space size={4} wrap>
@@ -501,6 +520,9 @@ const AdminBandejaBoletines: React.FC = () => {
                 description={
                   <div style={{ maxWidth: 320 }}>
                     {resumenOferta || 'Datos de la IA'}
+                    {h.verificacion_ia?.estado === 'revisar' && (
+                      <div style={{ marginTop: 4 }}><strong>Comprueba en el PDF:</strong> {h.verificacion_ia.motivos.map(textoMotivoIA).join(' · ')}</div>
+                    )}
                     <div style={{ marginTop: 4 }}>Se publica como «Ofertada» con lo que trae el documento; lo que no aparece queda vacío.</div>
                   </div>
                 }
@@ -886,7 +908,7 @@ const AdminBandejaBoletines: React.FC = () => {
                     <Form.Item
                       name="municipio"
                       label="Municipio"
-                      extra={municipioNuevo ? 'No está en el catálogo: podrás crearlo al publicar la ficha.' : undefined}
+                      extra={municipioNuevo ? 'No está en el catálogo: se creará al publicar.' : undefined}
                     >
                       <AutoComplete options={opcionesMunicipio} placeholder="Opcional" filterOption={filtrarOpcion} />
                     </Form.Item>

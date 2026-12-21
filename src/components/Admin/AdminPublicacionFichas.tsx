@@ -6,7 +6,7 @@ import {
 } from 'antd';
 import {
   ReloadOutlined, SearchOutlined, FilterOutlined, CheckCircleOutlined,
-  WarningOutlined, LinkOutlined, CloudUploadOutlined, PlusOutlined, ThunderboltOutlined,
+  WarningOutlined, LinkOutlined, CloudUploadOutlined, PlusOutlined, ThunderboltOutlined, DeleteOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
@@ -247,6 +247,23 @@ const AdminPublicacionFichas: React.FC = () => {
       notify.error(errorMessage(err, 'No se pudo publicar la ficha'));
     } finally {
       setPublicando(false);
+    }
+  };
+
+  const [borrando, setBorrando] = useState(false);
+  const borrar = async () => {
+    if (!fichaActual) return;
+    const f = fichaActual;
+    setBorrando(true);
+    try {
+      await fichasPublicacionService.borrarFicha(f.origen_tabla, f.origen_id);
+      notify.success(`Ficha ${f.origen_id} borrada`);
+      cerrarRevision();
+      loadFichas();
+    } catch (err) {
+      notify.error(errorMessage(err, 'No se pudo borrar la ficha'));
+    } finally {
+      setBorrando(false);
     }
   };
 
@@ -669,8 +686,25 @@ const AdminPublicacionFichas: React.FC = () => {
         className="admin-modal"
         destroyOnHidden
         footer={[
+          f?.situacion === 'publicada' ? (
+            <Tooltip key="borrar" title="Está publicada: elimina antes la oposición en «Oposiciones»">
+              <Button danger disabled icon={<DeleteOutlined />} style={{ float: 'left' }}>Borrar</Button>
+            </Tooltip>
+          ) : (
+            <Popconfirm
+              key="borrar"
+              title="¿Borrar esta ficha?"
+              description="Desaparece de «Publicar fichas». Si vino de la bandeja, su aviso queda descartado."
+              okText="Borrar"
+              cancelText="Cancelar"
+              okButtonProps={{ danger: true }}
+              onConfirm={borrar}
+            >
+              <Button danger icon={<DeleteOutlined />} loading={borrando} disabled={publicando} style={{ float: 'left' }}>Borrar</Button>
+            </Popconfirm>
+          ),
           <Button key="cancel" onClick={cerrarRevision}>Cancelar</Button>,
-          <Button key="ok" type="primary" icon={<CloudUploadOutlined />} loading={publicando} onClick={publicar}>
+          <Button key="ok" type="primary" icon={<CloudUploadOutlined />} disabled={borrando} loading={publicando} onClick={publicar}>
             {f?.situacion === 'publicada' ? 'Aprobar y actualizar' : 'Aprobar y publicar'}
           </Button>,
         ]}

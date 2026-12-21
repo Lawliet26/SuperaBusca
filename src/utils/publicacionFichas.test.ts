@@ -150,11 +150,17 @@ const OFERTA_IA = {
   estado_revision: 'pendiente',
 };
 
-test('esOfertaDirecta: solo ofertas verificadas, pendientes, nuevas y sin datos personales', () => {
+test('esOfertaDirecta: solo ofertas comprobadas, pendientes, nuevas y sin datos personales', () => {
   assert.equal(esOfertaDirecta(OFERTA_IA), true);
   assert.equal(esOfertaDirecta({ ...OFERTA_IA, sugerencia_ia: { es_relevante: true, tipo_registro: 'convocatoria' } }), false);
   assert.equal(esOfertaDirecta({ ...OFERTA_IA, sugerencia_ia: { es_relevante: false, tipo_registro: 'oferta' } }), false);
-  assert.equal(esOfertaDirecta({ ...OFERTA_IA, verificacion_ia: { estado: 'revisar' } }), false);
+  // 020: con los seis datos no hace falta que cada uno salga literal en el PDF…
+  assert.equal(esOfertaDirecta({ ...OFERTA_IA, verificacion_ia: { estado: 'revisar', motivos: ['plazas_num', 'evidencia_unsupported_seat_category_link'] } }), true);
+  // …pero sí que sea una oferta nueva y de una sola categoría
+  for (const motivo of ['no_es_oferta', 'posible_seguimiento', 'correccion_de_otra_publicacion', 'varias_unidades', 'ambito_dudoso', 'organismo']) {
+    assert.equal(esOfertaDirecta({ ...OFERTA_IA, verificacion_ia: { estado: 'revisar', motivos: [motivo] } }), false, motivo);
+  }
+  assert.equal(esOfertaDirecta({ ...OFERTA_IA, verificacion_ia: { estado: 'no_relevante' } }), false);
   assert.equal(esOfertaDirecta({ ...OFERTA_IA, verificacion_ia: null }), false);
   assert.equal(esOfertaDirecta({ ...OFERTA_IA, conocido_en: [{ id: 'BOL-1' }] }), false);
   assert.equal(esOfertaDirecta({ ...OFERTA_IA, datos_personales: true }), false);

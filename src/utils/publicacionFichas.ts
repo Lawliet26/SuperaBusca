@@ -164,29 +164,35 @@ export const motivoEstadoNoPublicable = (tipo: string | null | undefined, estado
   return null;
 };
 
+/** Avisos de la comprobación que obligan a mirar el documento. Los mismos frenos que v_ofertas_automaticas (020). */
+const MOTIVOS_QUE_FRENAN = [
+  'no_es_oferta', 'tipo_registro', 'correccion_de_otra_publicacion', 'posible_seguimiento',
+  'varias_unidades', 'categoria_fuera_de_ambito', 'ambito_dudoso', 'organismo',
+];
+
 /**
  * Oferta que se puede publicar con un clic desde la bandeja (con confirmación humana): la IA la
- * ve como oferta, el código encontró cada dato en el PDF («verificado», que ya excluye los
- * presupuestos marcados como no_es_oferta), sigue pendiente, no está en otra ficha y no tiene
- * datos personales.
+ * ve como oferta, el documento se comprobó sin avisos graves, sigue pendiente, no está en otra
+ * ficha y no tiene datos personales. Los seis datos los exige aparte faltanParaOferta.
  */
 export const esOfertaDirecta = (h: {
   sugerencia_ia?: { es_relevante?: boolean; tipo_registro?: unknown } | null;
-  verificacion_ia?: { estado?: string } | null;
+  verificacion_ia?: { estado?: string; motivos?: string[] } | null;
   conocido_en?: unknown[] | null;
   datos_personales?: boolean | null;
   estado_revision?: string;
 }): boolean =>
   h.sugerencia_ia?.es_relevante === true
   && h.sugerencia_ia.tipo_registro === 'oferta'
-  && h.verificacion_ia?.estado === 'verificado'
+  && ['verificado', 'revisar'].includes(h.verificacion_ia?.estado ?? '')
+  && !h.verificacion_ia?.motivos?.some((m) => MOTIVOS_QUE_FRENAN.includes(m))
   && h.estado_revision === 'pendiente'
   && !(h.conocido_en?.length)
   && !h.datos_personales;
 
 /**
  * Regla de las ofertas (Estela, 15/12/2026): enlace, plazas, tipo, municipio, provincia y comunidad.
- * Con todos se publica; si falta alguno, es manual. Misma regla que v_ofertas_automaticas (019).
+ * Con todos se publica; si falta alguno, es manual. Misma regla que v_ofertas_automaticas (020).
  */
 export const faltanParaOferta = (v: {
   organismo?: string | null; enlace?: string | null; plazas_num?: number | null; cuerpo_categoria?: string | null;

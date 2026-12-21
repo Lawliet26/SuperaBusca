@@ -198,6 +198,16 @@ export const fichasPublicacionService = {
     }
   },
 
+  /** Borra una ficha sin publicar (el servidor guarda una copia). Si está publicada, devuelve el motivo. */
+  async borrarFicha(origen_tabla: OrigenTabla, origen_id: string): Promise<void> {
+    try {
+      await api.post('/borrar-ficha', { origen_tabla, origen_id });
+    } catch (error) {
+      console.error('Error borrando ficha:', error);
+      throw error;
+    }
+  },
+
   async getConciliacion(): Promise<CandidatoConciliacion[]> {
     try {
       const response = await api.get<CandidatoConciliacion[]>('/conciliacion-catalogo');
