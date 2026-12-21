@@ -6,7 +6,7 @@ import {
 } from 'antd';
 import {
   ReloadOutlined, SearchOutlined, FilterOutlined, LinkOutlined, PlusCircleOutlined,
-  DeleteOutlined, UndoOutlined, WarningOutlined, BranchesOutlined, FilePdfOutlined,
+  DeleteOutlined, UndoOutlined, WarningOutlined, BranchesOutlined, FilePdfOutlined, SendOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs, { Dayjs } from 'dayjs';
@@ -21,6 +21,9 @@ import {
 import { fichasPublicacionService, FichaPublicacion, OrigenTabla } from '../../services/fichasPublicacionService';
 import { provinciasService, Provincia } from '../../services/provinciasService';
 import { municipiosService, Municipio } from '../../services/municipiosService';
+import {
+  componerPlazo, finDePlazo, normNombre, payloadSupera, motivoEstadoNoPublicable, esOfertaDirecta, faltanParaOferta, enlaceDelOrganismo,
+} from '@/utils/publicacionFichas';
 import './AdminOposiciones.css';
 
 const { Title, Text } = Typography;
@@ -164,9 +167,8 @@ const AdminBandejaBoletines: React.FC = () => {
 
   // --- Acciones ---------------------------------------------------------------
 
-  const abrirPromover = (h: HallazgoBandeja) => {
-    setAPromover(h);
-    // Territorio del boletín + borrador de la IA si lo hay. La persona verifica y corrige.
+  // Borrador del formulario: territorio del boletín + lo que propuso la IA. La persona verifica y corrige.
+  const valoresIniciales = (h: HallazgoBandeja) => {
     const s = h.sugerencia_ia?.es_relevante ? h.sugerencia_ia : null;
     // Solo textos y números llegan al formulario: un valor con otra forma se deja vacío.
     const txt = (x: unknown) => (typeof x === 'string' ? x : undefined);
@@ -177,11 +179,16 @@ const AdminBandejaBoletines: React.FC = () => {
     const enlaceConfirmado = h.verificacion_ia?.campos?.fuente_oficial === 'ok' ? h.enlaces_ia?.[0] : undefined;
     const fo = s ? h.ficha_oficial : null;
     const plazoHito = fo?.hitos.find((x) => x.kind === 'plazo_instancias');
-    form.setFieldsValue({
+    // Plazo: fechas en selectores (así llegan a «Publicar fichas» como fin de plazo) + texto libre opcional.
+    const fecha = (x?: string | null) => (x && dayjs(x).isValid() ? dayjs(x) : undefined);
+    const plazoTexto = c?.campos.plazo_solicitud?.valor
+      ?? (plazoHito?.days ? `${plazoHito.days} días ${plazoHito.day_type ?? ''}`.trim() : '');
+    return {
       sistema_selectivo: c?.campos.sistema_selectivo?.valor ?? txt(s?.sistema) ?? '',
       turno: c?.campos.turno?.valor ?? '',
-      plazo_solicitud: c?.campos.plazo_solicitud?.valor
-        ?? (plazoHito?.days ? `${plazoHito.days} días ${plazoHito.day_type ?? ''}`.trim() : ''),
+      plazo_inicio: fecha(txt(s?.plazo_inicio)),
+      plazo_fin: fecha(txt(s?.plazo_fin)) ?? fecha(finDePlazo(plazoTexto)),
+      plazo_nota: plazoTexto,
       bases_url: fo?.enlaces.bases?.[0] || c?.fuente || enlaceConfirmado || '',
       portal_url: fo?.enlaces.ficha?.[0] || fo?.enlaces.portal?.[0] || h.portales_conocidos?.[0] || '',
       tipo_registro: s?.tipo_registro === 'oferta' || s?.tipo_registro === 'convocatoria' ? s.tipo_registro : undefined,
@@ -195,16 +202,13 @@ const AdminBandejaBoletines: React.FC = () => {
       estado: 'por verificar',
       plazas_num: typeof s?.plazas_num === 'number' ? s.plazas_num : undefined,
       nota: [txt(s?.resumen), plazo].filter(Boolean).join(' · ').slice(0, 500),
-    });
+    };
   };
 
-  const cerrarPromover = () => { setAPromover(null); form.resetFields(); };
-
-  const promover = async () => {
-    if (!aPromover) return;
-    const v = await form.validateFields();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const payloadDesde = (v: any): PromoverPayload => {
     const limpio = (s?: string | null) => (s ?? '').trim() || null;
-    const datos: PromoverPayload = {
+    return {
       tipo_registro: v.tipo_registro,
       organismo: v.organismo.trim(),
       cuerpo_categoria: v.cuerpo_categoria.trim(),
@@ -218,22 +222,78 @@ const AdminBandejaBoletines: React.FC = () => {
       nota: limpio(v.nota),
       sistema_selectivo: limpio(v.sistema_selectivo),
       turno: limpio(v.turno),
-      plazo_solicitud: limpio(v.plazo_solicitud),
+      plazo_solicitud: componerPlazo(
+        v.plazo_inicio ? (v.plazo_inicio as Dayjs).format('YYYY-MM-DD') : null,
+        v.plazo_fin ? (v.plazo_fin as Dayjs).format('YYYY-MM-DD') : null,
+        limpio(v.plazo_nota),
+      ),
       bases_url: limpio(v.bases_url),
       portal_url: limpio(v.portal_url),
     };
-    setPromoviendo(true);
+  };
+
+  /**
+   * Crea la ficha y la publica con Supera. Si a la base le falta un dato obligatorio (o ve un
+   * posible duplicado) la ficha queda creada en «Publicar fichas» con el motivo. Devuelve si se creó.
+   */
+  const crearYPublicar = async (crudoId: number, datos: PromoverPayload): Promise<boolean> => {
+    let creada: string;
     try {
-      const { id_hallazgo } = await bandejaBoletinesService.promover(aPromover.id, datos);
-      notify.success(`Ficha ${id_hallazgo} creada. Publícala desde «Publicar fichas».`);
-      cerrarPromover();
-      recargarTodo();
+      ({ id_hallazgo: creada } = await bandejaBoletinesService.promover(crudoId, datos));
     } catch (err) {
       // El backend devuelve el motivo exacto (p. ej. "ya está en la ficha …: usar Vincular")
-      notify.error(errorMessage(err, 'No se pudo promover el hallazgo'));
-    } finally {
-      setPromoviendo(false);
+      notify.error(errorMessage(err, 'No se pudo crear la ficha'));
+      return false;
     }
+    try {
+      const { oposicion_id } = await fichasPublicacionService.publicarFicha(payloadSupera('hallazgos_boletines', creada));
+      notify.success(`Ficha ${creada} creada y publicada (oposición #${oposicion_id}).`);
+    } catch (err) {
+      notify.warning(`Ficha ${creada} creada, pero no se pudo publicar: ${errorMessage(err, 'error al publicar')}. Complétala en «Publicar fichas».`);
+    }
+    return true;
+  };
+
+  const abrirPromover = (h: HallazgoBandeja) => {
+    setAPromover(h);
+    const v = valoresIniciales(h);
+    // Aquí alguien revisa el formulario: si no hay portal confirmado se propone la web que cita el anuncio.
+    // «Publicar oferta» (un clic) no pasa por aquí y nunca lleva un enlace sin comprobar.
+    form.setFieldsValue({ ...v, portal_url: v.portal_url || enlaceDelOrganismo(h.enlaces_ia, h.url) || '' });
+  };
+
+  const cerrarPromover = () => { setAPromover(null); form.resetFields(); };
+
+  const promover = async () => {
+    if (!aPromover) return;
+    const v = await form.validateFields();
+    setPromoviendo(true);
+    const ok = await crearYPublicar(aPromover.id, payloadDesde(v));
+    setPromoviendo(false);
+    if (ok) { cerrarPromover(); recargarTodo(); }
+  };
+
+  // Oferta verificada con sus seis datos (enlace, plazas, tipo, municipio, provincia, comunidad):
+  // se publica sin formulario. Si falta alguno, es manual con «Promover».
+  const [publicandoOferta, setPublicandoOferta] = useState<number | null>(null);
+  const publicarOferta = async (h: HallazgoBandeja) => {
+    const v = valoresIniciales(h);
+    const faltan = faltanParaOferta({ ...v, enlace: h.url });
+    if (faltan.length) {
+      notify.warning(`A la oferta le falta: ${faltan.join(', ')}. Complétala con «Promover».`);
+      return;
+    }
+    setPublicandoOferta(h.id);
+    await crearYPublicar(h.id, payloadDesde({ ...v, tipo_registro: 'oferta' }));
+    setPublicandoOferta(null);
+    recargarTodo();
+  };
+
+  const descartarDesdePromover = async () => {
+    if (!aPromover) return;
+    const id = aPromover.id;
+    cerrarPromover();
+    await descartar([id]);
   };
 
   const abrirVincular = (h: HallazgoBandeja) => {
@@ -430,8 +490,29 @@ const AdminBandejaBoletines: React.FC = () => {
           );
         }
         const conocidoYa = h.conocido_en.length > 0;
+        const s = h.sugerencia_ia;
+        const resumenOferta = s ? [s.organismo, s.cuerpo_categoria, s.plazas_num ? `${s.plazas_num} plazas` : null, s.provincia]
+          .filter((x) => typeof x === 'string' || typeof x === 'number').join(' · ') : '';
         return (
           <Space size={4} wrap>
+            {esOfertaDirecta(h) && (
+              <Popconfirm
+                title="¿Publicar esta oferta con Supera?"
+                description={
+                  <div style={{ maxWidth: 320 }}>
+                    {resumenOferta || 'Datos de la IA'}
+                    <div style={{ marginTop: 4 }}>Se publica como «Ofertada» con lo que trae el documento; lo que no aparece queda vacío.</div>
+                  </div>
+                }
+                okText="Publicar"
+                cancelText="Cancelar"
+                onConfirm={() => publicarOferta(h)}
+              >
+                <Button size="small" type="primary" ghost icon={<SendOutlined />} loading={publicandoOferta === h.id}>
+                  Publicar oferta
+                </Button>
+              </Popconfirm>
+            )}
             <Tooltip title={conocidoYa ? 'Este documento ya está en una ficha: vincúlalo' : ''}>
               <Button type="primary" size="small" icon={<PlusCircleOutlined />} disabled={conocidoYa} onClick={() => abrirPromover(h)}>
                 Promover
@@ -458,6 +539,8 @@ const AdminBandejaBoletines: React.FC = () => {
   );
   const opcionesProvincia = useMemo(() => provincias.map((p) => ({ value: p.nombre })), [provincias]);
   const opcionesMunicipio = useMemo(() => municipios.map((m) => ({ value: m.nombre })), [municipios]);
+  const municipioEscrito: string | undefined = Form.useWatch('municipio', form);
+  const municipioNuevo = !!normNombre(municipioEscrito) && !municipios.some((m) => normNombre(m.nombre) === normNombre(municipioEscrito));
   const filtrarOpcion = (input: string, option?: { value: string }) =>
     (option?.value ?? '').toLowerCase().includes(input.toLowerCase());
 
@@ -601,9 +684,19 @@ const AdminBandejaBoletines: React.FC = () => {
           className="admin-modal"
           destroyOnHidden
           footer={[
+            <Popconfirm
+              key="descartar"
+              title="¿Descartar este hallazgo?"
+              description="Sale de pendientes; se puede reabrir desde el filtro «Descartado»."
+              okText="Descartar"
+              cancelText="Cancelar"
+              onConfirm={descartarDesdePromover}
+            >
+              <Button danger icon={<DeleteOutlined />} disabled={promoviendo} style={{ float: 'left' }}>Descartar</Button>
+            </Popconfirm>,
             <Button key="cancel" onClick={cerrarPromover}>Cancelar</Button>,
             <Button key="ok" type="primary" icon={<PlusCircleOutlined />} loading={promoviendo} onClick={promover}>
-              Crear ficha
+              Crear y publicar
             </Button>,
           ]}
         >
@@ -620,7 +713,7 @@ const AdminBandejaBoletines: React.FC = () => {
                       La IA leyó solo las páginas {(p.paginas_ia ?? []).join(', ')} y puede equivocarse.
                       {p.sugerencia_ia.pagina_evidencia ? <> Dato principal en la{' '}
                         <a href={`${p.url}#page=${p.sugerencia_ia.pagina_evidencia}`} target="_blank" rel="noopener noreferrer">página {p.sugerencia_ia.pagina_evidencia}</a>.</> : null}
-                      {' '}La ficha se crea en «Hallazgos» y después se publica desde «Publicar fichas».
+                      {' '}Al aceptar, la ficha se crea y se publica directamente con Supera.
                       {p.verificacion_ia?.estado === 'revisar' && (
                         <div style={{ marginTop: 8 }}>
                           <strong>Comprueba especialmente:</strong> {p.verificacion_ia.motivos.map(textoMotivoIA).join(' · ')}
@@ -643,7 +736,7 @@ const AdminBandejaBoletines: React.FC = () => {
                   showIcon
                   style={{ marginBottom: 16 }}
                   title="El scraper solo trae el enlace y la fecha"
-                  description="Abre el documento y completa los datos tal como figuran en él. La ficha se crea en «Hallazgos» y después se publica desde «Publicar fichas»."
+                  description="Abre el documento y completa los datos tal como figuran en él. Al aceptar, la ficha se crea y se publica directamente con Supera."
                 />
               )}
               {!!p.posibles_fichas?.length && (
@@ -757,6 +850,10 @@ const AdminBandejaBoletines: React.FC = () => {
                 <Descriptions.Item label="Documento">
                   <a href={p.url} target="_blank" rel="noopener noreferrer"><LinkOutlined /> Abrir PDF</a>
                 </Descriptions.Item>
+                <Descriptions.Item label="Enlace" span={2}>
+                  <Text copyable style={{ wordBreak: 'break-all' }}>{p.url}</Text>
+                  <div><Text type="secondary" style={{ fontSize: 12 }}>Se guarda en la ficha como enlace de la oferta o convocatoria.</Text></div>
+                </Descriptions.Item>
               </Descriptions>
 
               <Form form={form} layout="vertical" requiredMark className="modal-form-light">
@@ -786,7 +883,11 @@ const AdminBandejaBoletines: React.FC = () => {
                     </Form.Item>
                   </Col>
                   <Col xs={24} sm={8}>
-                    <Form.Item name="municipio" label="Municipio">
+                    <Form.Item
+                      name="municipio"
+                      label="Municipio"
+                      extra={municipioNuevo ? 'No está en el catálogo: podrás crearlo al publicar la ficha.' : undefined}
+                    >
                       <AutoComplete options={opcionesMunicipio} placeholder="Opcional" filterOption={filtrarOpcion} />
                     </Form.Item>
                   </Col>
@@ -798,7 +899,17 @@ const AdminBandejaBoletines: React.FC = () => {
                 </Row>
                 <Row gutter={16}>
                   <Col xs={24} sm={8}>
-                    <Form.Item name="estado" label="Estado">
+                    <Form.Item
+                      name="estado"
+                      label="Estado"
+                      dependencies={['tipo_registro']}
+                      rules={[({ getFieldValue }) => ({
+                        validator: (_, estado?: string) => {
+                          const motivo = motivoEstadoNoPublicable(getFieldValue('tipo_registro'), estado);
+                          return motivo ? Promise.reject(new Error(motivo)) : Promise.resolve();
+                        },
+                      })]}
+                    >
                       <Select options={ESTADOS_FICHA.map((e) => ({ value: e, label: e.charAt(0).toUpperCase() + e.slice(1) }))} />
                     </Form.Item>
                   </Col>
@@ -814,18 +925,43 @@ const AdminBandejaBoletines: React.FC = () => {
                   </Col>
                 </Row>
                 <Row gutter={16}>
-                  <Col xs={24} sm={8}>
+                  <Col xs={24} sm={12}>
                     <Form.Item name="sistema_selectivo" label="Sistema selectivo" rules={[{ max: 500 }]}>
                       <Input placeholder="Opcional" />
                     </Form.Item>
                   </Col>
-                  <Col xs={24} sm={8}>
+                  <Col xs={24} sm={12}>
                     <Form.Item name="turno" label="Turno" rules={[{ max: 500 }]}>
                       <Input placeholder="Opcional" />
                     </Form.Item>
                   </Col>
+                </Row>
+                <Row gutter={16}>
                   <Col xs={24} sm={8}>
-                    <Form.Item name="plazo_solicitud" label="Plazo de solicitud" rules={[{ max: 500 }]}>
+                    <Form.Item name="plazo_inicio" label="Inicio del plazo">
+                      <DatePicker format="DD/MM/YYYY" placeholder="Opcional" style={{ width: '100%' }} />
+                    </Form.Item>
+                  </Col>
+                  <Col xs={24} sm={8}>
+                    <Form.Item
+                      name="plazo_fin"
+                      label="Fin del plazo"
+                      tooltip="Llega a «Publicar fichas» como fin de plazo, aunque la convocatoria esté cerrada."
+                      dependencies={['plazo_inicio']}
+                      rules={[({ getFieldValue }) => ({
+                        validator: (_, fin?: Dayjs) => {
+                          const inicio: Dayjs | undefined = getFieldValue('plazo_inicio');
+                          return fin && inicio && fin.isBefore(inicio, 'day')
+                            ? Promise.reject(new Error('El fin no puede ser anterior al inicio'))
+                            : Promise.resolve();
+                        },
+                      })]}
+                    >
+                      <DatePicker format="DD/MM/YYYY" placeholder="Opcional" style={{ width: '100%' }} />
+                    </Form.Item>
+                  </Col>
+                  <Col xs={24} sm={8}>
+                    <Form.Item name="plazo_nota" label="Plazo (texto)" tooltip="Opcional, p. ej. «20 días hábiles desde el BOE»." rules={[{ max: 400 }]}>
                       <Input placeholder="Opcional" />
                     </Form.Item>
                   </Col>
@@ -837,7 +973,7 @@ const AdminBandejaBoletines: React.FC = () => {
                     </Form.Item>
                   </Col>
                   <Col xs={24} sm={12}>
-                    <Form.Item name="portal_url" label="Portal oficial" rules={[{ pattern: /^https:\/\/\S+$/, message: 'Debe ser un enlace https' }, { max: 500 }]}>
+                    <Form.Item name="portal_url" label="Portal oficial" tooltip="Si el organismo no está confirmado, es la web que cita el anuncio: ábrela antes de aceptar." rules={[{ pattern: /^https:\/\/\S+$/, message: 'Debe ser un enlace https' }, { max: 500 }]}>
                       <Input placeholder="https://…" />
                     </Form.Item>
                   </Col>

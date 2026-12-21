@@ -63,6 +63,7 @@ import AdminHistorico from './AdminHistorico';
 import AdminActividades from './AdminActividades';
 import AdminPublicacionFichas from './AdminPublicacionFichas';
 import AdminBandejaBoletines from './AdminBandejaBoletines';
+import { etiquetaEstado } from '@/utils/publicacionFichas';
 
 const { Option } = Select;
 const { Title, Text } = Typography;
@@ -935,7 +936,11 @@ const AdminOposiciones: React.FC = () => {
             />
           );
         }
-        return (
+        // Una Oferta (OEP) se muestra como «Ofertada»: el backend nunca la deja en Cerrada.
+        const etiqueta = etiquetaEstado(record.estado, record.tipo);
+        return etiqueta === 'Ofertada' ? (
+          <Badge color="blue" text={etiqueta} className="estado-badge" />
+        ) : (
           <Badge
             status={getEstadoColor(record.estado) as any}
             text={record.estado}

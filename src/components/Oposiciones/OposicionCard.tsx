@@ -28,6 +28,8 @@ const estadoConfig: Record<string, { color: string; bg: string; label: string; p
   abierta:   { color: '#23C27B', bg: 'rgba(35,194,123,0.12)',  label: 'Abierta',  pulse: true  },
   cerrada:   { color: '#ef4444', bg: 'rgba(239,68,68,0.12)',   label: 'Cerrada',  pulse: false },
   'en curso':{ color: '#f59e0b', bg: 'rgba(245,158,11,0.12)', label: 'En Curso', pulse: false },
+  // Oferta (OEP): plazas anunciadas, todavía sin convocatoria publicada
+  ofertada:  { color: '#60a5fa', bg: 'rgba(96,165,250,0.12)',  label: 'Ofertada', pulse: false },
 };
 
 const tipoConfig: Record<string, { color: string; bg: string }> = {
@@ -43,9 +45,11 @@ const OposicionCard: React.FC<OposicionCardProps> = ({ oposicion, index, onSolic
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
-  const estado = estadoConfig[oposicion.estado] ?? { color: '#94a3b8', bg: 'rgba(148,163,184,0.12)', label: oposicion.estado, pulse: false };
-  const tipo = tipoConfig[oposicion.tipo] ?? tipoConfig.Oferta;
   const isOferta = oposicion.tipo === 'Oferta';
+  // Una oferta no está «Abierta» (aún no hay plazo de inscripción): se muestra Ofertada salvo que esté En curso.
+  const estadoKey = isOferta && oposicion.estado !== 'en curso' ? 'ofertada' : oposicion.estado;
+  const estado = estadoConfig[estadoKey] ?? { color: '#94a3b8', bg: 'rgba(148,163,184,0.12)', label: oposicion.estado, pulse: false };
+  const tipo = tipoConfig[oposicion.tipo] ?? tipoConfig.Oferta;
   const hasTemario = oposicion.tieneTemarioListo;
   // Concurso de méritos: no hay examen, así que no hay temario que solicitar.
   const esConcurso = oposicion.sistemaAcceso === 'Concurso';

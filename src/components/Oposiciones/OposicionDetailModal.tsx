@@ -72,6 +72,8 @@ export const OposicionDetailModal = ({
         return 'error';
       case 'en curso':
         return 'warning';
+      case 'ofertada':
+        return 'blue';
       default:
         return 'default';
     }
@@ -85,12 +87,17 @@ export const OposicionDetailModal = ({
         return 'Cerrada';
       case 'en curso':
         return 'En Curso';
+      case 'ofertada':
+        return 'Ofertada';
       default:
         return estado;
     }
   };
 
   if (!oposicion) return null;
+
+  // Oferta (OEP) sin convocatoria publicada: Ofertada, salvo que esté En curso.
+  const estadoVisible = oposicion.tipo === 'Oferta' && oposicion.estado !== 'en curso' ? 'ofertada' : oposicion.estado;
 
   return (
     <Modal
@@ -105,8 +112,8 @@ export const OposicionDetailModal = ({
         {/* Header */}
         <div className="detail-modal-header" style={{ padding: 0 }}>
           <div className="header-tags">
-            <Tag color={getEstadoColor(oposicion.estado)}>
-              {getEstadoLabel(oposicion.estado)}
+            <Tag color={getEstadoColor(estadoVisible)}>
+              {getEstadoLabel(estadoVisible)}
             </Tag>
             <Tag color="blue">{oposicion.categoria}</Tag>
           </div>

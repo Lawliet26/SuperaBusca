@@ -58,6 +58,18 @@ export interface FichaPublicacion {
   propuesta_sistema_acceso?: SistemaAcceso | null;
   propuesta_fecha_convocatoria?: string | null;
   propuesta_observaciones?: string | null;
+  // 018 (opcionales hasta que se aplique): texto del plazo de la ficha y overrides aprobados de los campos de 016
+  plazo_solicitud?: string | null;
+  aprobacion_sistema_acceso?: SistemaAcceso | null;
+  aprobacion_fecha_fin?: string | null;
+  aprobacion_fecha_convocatoria?: string | null;
+  aprobacion_url_bases?: string | null;
+  aprobacion_url_convocatoria?: string | null;
+  // 019 (opcionales hasta que se aplique): el resto de enlaces de la ficha
+  oferta_enlace_links?: EnlaceFicha[] | null;
+  portal_links?: EnlaceFicha[] | null;
+  ficha_municipal_links?: EnlaceFicha[] | null;
+  publicaciones_links?: EnlaceFicha[] | null;
   total_count?: string;
 }
 
@@ -137,6 +149,10 @@ const normalizeFicha = (f: FichaPublicacion): FichaPublicacion => ({
   ...f,
   bases_links: parseJson<EnlaceFicha[] | null>(f.bases_links, null),
   convocatoria_enlace_links: parseJson<EnlaceFicha[] | null>(f.convocatoria_enlace_links, null),
+  oferta_enlace_links: parseJson<EnlaceFicha[] | null>(f.oferta_enlace_links, null),
+  portal_links: parseJson<EnlaceFicha[] | null>(f.portal_links, null),
+  ficha_municipal_links: parseJson<EnlaceFicha[] | null>(f.ficha_municipal_links, null),
+  publicaciones_links: parseJson<EnlaceFicha[] | null>(f.publicaciones_links, null),
   problemas: parsePgArray(f.problemas),
 });
 
@@ -159,6 +175,16 @@ export const fichasPublicacionService = {
     } catch (error) {
       console.error('Error obteniendo fichas para publicar:', error);
       throw error;
+    }
+  },
+
+  /** Todas las fichas de una situación, en páginas de 200 (el máximo del endpoint). */
+  async getTodasLasFichas(situacion: SituacionFicha): Promise<FichaPublicacion[]> {
+    const todas: FichaPublicacion[] = [];
+    for (let offset = 0; ; offset += 200) {
+      const { data, total } = await this.getFichas({ situacion, limit: 200, offset });
+      todas.push(...data);
+      if (data.length < 200 || todas.length >= total) return todas;
     }
   },
 

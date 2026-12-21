@@ -1,12 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Table, Button, Space, Tag, Input, Select, Modal, Form, InputNumber, Switch,
   Typography, Card, Spin, Tooltip, Segmented, Alert, Popconfirm, Descriptions, Empty,
-  ConfigProvider, theme, Row, Col, DatePicker,
+  ConfigProvider, theme, Row, Col, DatePicker, Progress, List,
 } from 'antd';
 import {
   ReloadOutlined, SearchOutlined, FilterOutlined, CheckCircleOutlined,
-  WarningOutlined, LinkOutlined, CloudUploadOutlined,
+  WarningOutlined, LinkOutlined, CloudUploadOutlined, PlusOutlined, ThunderboltOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
@@ -23,12 +23,24 @@ import {
 import { provinciasService, Provincia } from '../../services/provinciasService';
 import { municipiosService, Municipio } from '../../services/municipiosService';
 import { categoriasService, Categoria } from '../../services/categoriasService';
+import {
+  buscarMunicipio, municipioSugerido, normNombre, companiaPorDefecto, esPublicableEnBloque, overrideAprobado,
+  payloadSupera, gruposDeEnlaces,
+} from '@/utils/publicacionFichas';
 import './AdminOposiciones.css';
 
 const { Title, Text } = Typography;
 
 const COMPANIAS = ['Supera', 'Patrio'];
 const ESTADOS_CATALOGO = ['Abierta', 'Cerrada'];
+// Una Oferta (OEP) se publica como «Ofertada»: en el catálogo es tipo Oferta con estado Abierta,
+// que es lo que ya aplica el backend (una oferta nunca queda Cerrada).
+const opcionesEstado = (tipo: string | null) =>
+  tipo === 'Oferta'
+    ? [{ value: 'Abierta', label: 'Ofertada (sin convocatoria publicada)' }]
+    : ESTADOS_CATALOGO.map((e) => ({ value: e, label: e }));
+const AYUDA_ESTADO = 'Ofertada: plazas anunciadas, sin convocatoria publicada. Abierta: plazo de inscripción abierto. Cerrada: plazo terminado.';
+const TIPO_LABEL: Record<string, string> = { Oferta: 'Oferta (OEP)', Convocatoria: 'Convocatoria' };
 
 const SITUACION_INFO: Record<SituacionFicha, { label: string; color: string }> = {
   lista: { label: 'Lista para publicar', color: 'green' },
@@ -44,18 +56,18 @@ const TABLA_LABEL: Record<OrigenTabla, string> = {
 const errorMessage = (err: unknown, fallback: string) =>
   (err as { response?: { data?: { message?: string } } })?.response?.data?.message || fallback;
 
-const Enlaces: React.FC<{ links: EnlaceFicha[] | null }> = ({ links }) => {
-  if (!links || links.length === 0) return <Text type="secondary">Sin enlaces</Text>;
-  return (
-    <Space orientation="vertical" size={2}>
-      {links.map((l) => (
-        <a key={l.url + l.texto} href={l.url} target="_blank" rel="noopener noreferrer">
+const Enlaces: React.FC<{ links: EnlaceFicha[]; onUsar: (url: string) => void }> = ({ links, onUsar }) => (
+  <Space orientation="vertical" size={2}>
+    {links.map((l) => (
+      <Space key={l.url + l.texto} size={8} wrap>
+        <a href={l.url} target="_blank" rel="noopener noreferrer" style={{ wordBreak: 'break-word' }}>
           <LinkOutlined /> {l.texto || l.url}
         </a>
-      ))}
-    </Space>
-  );
-};
+        <Button size="small" type="link" onClick={() => onUsar(l.url)}>Usar como enlace</Button>
+      </Space>
+    ))}
+  </Space>
+);
 
 const AdminPublicacionFichas: React.FC = () => {
   const [vista, setVista] = useState<'fichas' | 'conciliacion'>('fichas');
@@ -80,6 +92,21 @@ const AdminPublicacionFichas: React.FC = () => {
   const [fichaActual, setFichaActual] = useState<FichaPublicacion | null>(null);
   const [publicando, setPublicando] = useState(false);
   const [form] = Form.useForm();
+
+  // Municipio nuevo desde el propio formulario
+  const [municipioBusqueda, setMunicipioBusqueda] = useState('');
+  const [creandoMunicipio, setCreandoMunicipio] = useState(false);
+
+  // Publicación rápida / en bloque con Supera
+  const [publicandoRapida, setPublicandoRapida] = useState<string | null>(null);
+  const [bloqueAbierto, setBloqueAbierto] = useState(false);
+  const [bloqueCargando, setBloqueCargando] = useState(false);
+  const [bloqueCandidatas, setBloqueCandidatas] = useState<FichaPublicacion[]>([]);
+  const [bloqueHechas, setBloqueHechas] = useState(0);
+  const [bloqueErrores, setBloqueErrores] = useState<{ id: string; motivo: string }[]>([]);
+  const [bloqueEnCurso, setBloqueEnCurso] = useState(false);
+  const [bloqueTerminado, setBloqueTerminado] = useState(false);
+  const detenerBloque = useRef(false);
 
   // Conciliación
   const [candidatos, setCandidatos] = useState<CandidatoConciliacion[]>([]);
@@ -143,13 +170,19 @@ const AdminPublicacionFichas: React.FC = () => {
 
   const abrirRevision = (f: FichaPublicacion) => {
     setFichaActual(f);
+    setMunicipioBusqueda('');
+    const categoriaId = f.aprobacion_categoria_id ?? f.propuesta_categoria_id;
     // Si ya hay aprobación, se precargan sus valores; si no, lo que propone la ficha.
     form.setFieldsValue({
-      compania: f.aprobacion_compania ?? undefined,
-      estado: f.aprobacion_estado ?? f.propuesta_estado ?? undefined,
+      // Auxiliar y Administrativo son de Supera: se propone sola (se puede cambiar).
+      compania: companiaPorDefecto(f.aprobacion_compania, nombreCategoria(categoriaId)) ?? undefined,
+      // Una oferta solo puede ser «Ofertada» (Abierta en el catálogo): el backend nunca la deja Cerrada.
+      estado: f.propuesta_tipo === 'Oferta' ? 'Abierta' : f.aprobacion_estado ?? f.propuesta_estado ?? undefined,
       num_plazas: f.aprobacion_num_plazas ?? f.propuesta_num_plazas ?? undefined,
       provincia_id: f.aprobacion_provincia_id ?? f.propuesta_provincia_id ?? undefined,
-      municipio_id: f.aprobacion_municipio_id ?? f.propuesta_municipio_id ?? undefined,
+      // Si la ficha trae el nombre pero no casó con el catálogo, se busca sin tildes ni mayúsculas.
+      municipio_id: f.aprobacion_municipio_id ?? f.propuesta_municipio_id
+        ?? buscarMunicipio(municipioSugerido(f.municipio, f.organismo), municipios) ?? undefined,
       categoria_id: f.aprobacion_categoria_id ?? f.propuesta_categoria_id ?? undefined,
       titulo: f.aprobacion_titulo ?? f.propuesta_titulo ?? '',
       sincronizar: f.aprobacion_sincronizar ?? true,
@@ -168,10 +201,13 @@ const AdminPublicacionFichas: React.FC = () => {
 
   const cerrarRevision = () => { setFichaActual(null); form.resetFields(); };
 
-  // Solo se manda como override lo que difiere de la propuesta de la ficha:
-  // así, si la ficha se corrige más adelante, se vuelve a usar su valor.
-  const override = <T,>(valor: T | undefined | null, propuesta: T | null): T | null =>
-    valor === undefined || valor === null || valor === propuesta ? null : valor;
+  // Solo se manda como override lo que difiere de la propuesta de la ficha (así, si la ficha se
+  // corrige más adelante, se vuelve a usar su valor), salvo lo que ya estaba aprobado: la propuesta
+  // incluye la última aprobación y mandar null la borraría al volver a publicar.
+  const override = overrideAprobado;
+  // Campos de 016: la vista los expone aprobados desde 018; antes, si hay aprobación se reenvían.
+  const aprobado016 = <T,>(f: FichaPublicacion, campo: keyof FichaPublicacion, propuesta: T | null): T | null =>
+    campo in f ? ((f[campo] as T | null) ?? null) : (f.aprobado_por ? propuesta : null);
 
   const publicar = async () => {
     if (!fichaActual) return;
@@ -184,18 +220,23 @@ const AdminPublicacionFichas: React.FC = () => {
         origen_tabla: f.origen_tabla,
         origen_id: f.origen_id,
         compania: v.compania,
-        estado: override(v.estado, f.propuesta_estado) as 'Abierta' | 'Cerrada' | null,
-        num_plazas: override(v.num_plazas, f.propuesta_num_plazas),
-        provincia_id: override(v.provincia_id, f.propuesta_provincia_id),
-        municipio_id: override(v.municipio_id, f.propuesta_municipio_id),
-        categoria_id: override(v.categoria_id, f.propuesta_categoria_id),
-        titulo: override(titulo || null, f.propuesta_titulo),
+        estado: override(v.estado, f.propuesta_estado, f.aprobacion_estado) as 'Abierta' | 'Cerrada' | null,
+        num_plazas: override(v.num_plazas, f.propuesta_num_plazas, f.aprobacion_num_plazas),
+        provincia_id: override(v.provincia_id, f.propuesta_provincia_id, f.aprobacion_provincia_id),
+        municipio_id: override(v.municipio_id, f.propuesta_municipio_id, f.aprobacion_municipio_id),
+        categoria_id: override(v.categoria_id, f.propuesta_categoria_id, f.aprobacion_categoria_id),
+        titulo: override(titulo || null, f.propuesta_titulo, f.aprobacion_titulo),
         sincronizar: v.sincronizar,
-        sistema_acceso: override(v.sistema_acceso, f.propuesta_sistema_acceso ?? null),
-        fecha_fin: override(dia(v.fecha_fin), f.propuesta_fecha_fin?.slice(0, 10) ?? null),
-        fecha_convocatoria: override(dia(v.fecha_convocatoria), f.propuesta_fecha_convocatoria?.slice(0, 10) ?? null),
-        url_bases: override(texto(v.url_bases), f.propuesta_url_bases),
-        url_convocatoria: override(texto(v.url_convocatoria), f.propuesta_url_convocatoria),
+        sistema_acceso: override(v.sistema_acceso, f.propuesta_sistema_acceso ?? null,
+          aprobado016(f, 'aprobacion_sistema_acceso', f.propuesta_sistema_acceso ?? null)),
+        fecha_fin: override(dia(v.fecha_fin), f.propuesta_fecha_fin?.slice(0, 10) ?? null,
+          aprobado016<string>(f, 'aprobacion_fecha_fin', f.propuesta_fecha_fin ?? null)?.slice(0, 10)),
+        fecha_convocatoria: override(dia(v.fecha_convocatoria), f.propuesta_fecha_convocatoria?.slice(0, 10) ?? null,
+          aprobado016<string>(f, 'aprobacion_fecha_convocatoria', f.propuesta_fecha_convocatoria ?? null)?.slice(0, 10)),
+        url_bases: override(texto(v.url_bases), f.propuesta_url_bases,
+          aprobado016(f, 'aprobacion_url_bases', f.propuesta_url_bases)),
+        url_convocatoria: override(texto(v.url_convocatoria), f.propuesta_url_convocatoria,
+          aprobado016(f, 'aprobacion_url_convocatoria', f.propuesta_url_convocatoria)),
         observaciones: texto(v.observaciones),
       });
       notify.success(`Ficha ${f.origen_id} publicada (oposición #${oposicion_id})`);
@@ -207,6 +248,88 @@ const AdminPublicacionFichas: React.FC = () => {
     } finally {
       setPublicando(false);
     }
+  };
+
+  // --- Municipio nuevo ---------------------------------------------------------
+
+  const crearMunicipio = async (nombre: string) => {
+    const limpio = nombre.trim().replace(/\s+/g, ' ');
+    if (!limpio) return;
+    setCreandoMunicipio(true);
+    try {
+      const m = await municipiosService.createMunicipio(limpio);
+      setMunicipios((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
+      form.setFieldValue('municipio_id', m.id);
+      setMunicipioBusqueda('');
+      notify.success(`Municipio «${m.nombre}» listo`);
+    } catch (err) {
+      notify.error(errorMessage(err, 'No se pudo crear el municipio'));
+    } finally {
+      setCreandoMunicipio(false);
+    }
+  };
+
+  // --- Publicar con Supera (una o en bloque) -----------------------------------------
+  // Solo fichas «lista» (sin ningún dato pendiente), sin aprobación previa y de Auxiliar o
+  // Administrativo: se publican tal cual con la compañía Supera, sin abrir el formulario.
+
+  const publicarConSupera = async (f: FichaPublicacion) => {
+    const key = `${f.origen_tabla}|${f.origen_id}`;
+    setPublicandoRapida(key);
+    try {
+      const { oposicion_id } = await fichasPublicacionService.publicarFicha(payloadSupera(f.origen_tabla, f.origen_id));
+      notify.success(`Ficha ${f.origen_id} publicada con Supera (oposición #${oposicion_id})`);
+      loadFichas();
+    } catch (err) {
+      notify.error(errorMessage(err, 'No se pudo publicar la ficha'));
+    } finally {
+      setPublicandoRapida(null);
+    }
+  };
+
+  const abrirBloque = async () => {
+    setBloqueAbierto(true);
+    setBloqueCargando(true);
+    setBloqueCandidatas([]);
+    setBloqueHechas(0);
+    setBloqueErrores([]);
+    setBloqueTerminado(false);
+    try {
+      const listas = await fichasPublicacionService.getTodasLasFichas('lista');
+      setBloqueCandidatas(listas.filter((f) => esPublicableEnBloque(f, nombreCategoria(f.propuesta_categoria_id))));
+    } catch (err) {
+      notify.error(errorMessage(err, 'No se pudieron cargar las fichas listas'));
+      setBloqueAbierto(false);
+    } finally {
+      setBloqueCargando(false);
+    }
+  };
+
+  const ejecutarBloque = async () => {
+    detenerBloque.current = false;
+    setBloqueEnCurso(true);
+    setBloqueHechas(0);
+    setBloqueErrores([]);
+    let hechas = 0;
+    // Una a una: cada publicación comprueba duplicados contra lo ya publicado.
+    for (const f of bloqueCandidatas) {
+      if (detenerBloque.current) break;
+      try {
+        await fichasPublicacionService.publicarFicha(payloadSupera(f.origen_tabla, f.origen_id));
+      } catch (err) {
+        setBloqueErrores((prev) => [...prev, { id: f.origen_id, motivo: errorMessage(err, 'Error al publicar') }]);
+      }
+      hechas += 1;
+      setBloqueHechas(hechas);
+    }
+    setBloqueEnCurso(false);
+    setBloqueTerminado(true);
+    loadFichas();
+  };
+
+  const cerrarBloque = () => {
+    if (bloqueEnCurso) return;
+    setBloqueAbierto(false);
   };
 
   // --- Tabla de fichas --------------------------------------------------------
@@ -255,6 +378,19 @@ const AdminPublicacionFichas: React.FC = () => {
       render: (v) => v || '—',
     },
     {
+      title: 'Enlace',
+      key: 'enlace',
+      width: 120,
+      render: (_, f) => {
+        if (f.propuesta_url_convocatoria) {
+          return <a href={f.propuesta_url_convocatoria} target="_blank" rel="noopener noreferrer"><LinkOutlined /> Abrir</a>;
+        }
+        return gruposDeEnlaces(f).length > 0
+          ? <Tooltip title="La ficha tiene otros enlaces: ábrela y elige cuál se publica"><Tag color="orange">Por elegir</Tag></Tooltip>
+          : <Tag color="red">Sin enlace</Tag>;
+      },
+    },
+    {
       title: 'Situación',
       key: 'situacion',
       width: 190,
@@ -277,12 +413,30 @@ const AdminPublicacionFichas: React.FC = () => {
     {
       title: '',
       key: 'acciones',
-      width: 140,
-      render: (_, f) => (
-        <Button type={f.situacion === 'lista' ? 'primary' : 'default'} onClick={() => abrirRevision(f)}>
-          {f.situacion === 'publicada' ? 'Ver / actualizar' : 'Revisar'}
-        </Button>
-      ),
+      width: 250,
+      render: (_, f) => {
+        const rapida = esPublicableEnBloque(f, nombreCategoria(f.propuesta_categoria_id));
+        return (
+          <Space size={6}>
+            {rapida && (
+              <Popconfirm
+                title="¿Publicar con Supera?"
+                description="Tiene todos los datos: se publica tal cual con la compañía Supera."
+                okText="Publicar"
+                cancelText="Cancelar"
+                onConfirm={() => publicarConSupera(f)}
+              >
+                <Button type="primary" icon={<ThunderboltOutlined />} loading={publicandoRapida === `${f.origen_tabla}|${f.origen_id}`}>
+                  Supera
+                </Button>
+              </Popconfirm>
+            )}
+            <Button type={f.situacion === 'lista' && !rapida ? 'primary' : 'default'} onClick={() => abrirRevision(f)}>
+              {f.situacion === 'publicada' ? 'Ver / actualizar' : 'Revisar'}
+            </Button>
+          </Space>
+        );
+      },
     },
   ];
 
@@ -370,11 +524,24 @@ const AdminPublicacionFichas: React.FC = () => {
     () => municipios.map((m) => ({ value: m.id, label: m.nombre })),
     [municipios],
   );
+  const filtrarMunicipio = (input: string, option?: { label?: unknown }) =>
+    normNombre(String(option?.label ?? '')).includes(normNombre(input));
+  const municipioEnCatalogo = (nombre: string) => municipios.some((m) => normNombre(m.nombre) === normNombre(nombre));
 
   // --- Render -----------------------------------------------------------------
 
   const f = fichaActual;
-  const problemasPendientes = f?.problemas ?? [];
+  // Sin enlace la base sí dejaría publicar, pero la regla del equipo es que toda ficha lleve el suyo.
+  const problemasPendientes = f
+    ? [...f.problemas, ...(f.propuesta_url_convocatoria ? [] : ['Falta el enlace de la oferta o convocatoria'])]
+    : [];
+  const enlacesFicha = f ? gruposDeEnlaces(f) : [];
+  // Municipio que trae la ficha (o su «Ayuntamiento de …») y que todavía no está en el catálogo
+  const municipioElegido: number | undefined = Form.useWatch('municipio_id', form);
+  const municipioPorCrear = (() => {
+    const n = f && municipioElegido == null ? municipioSugerido(f.municipio, f.organismo) : null;
+    return n && !municipioEnCatalogo(n) ? n : null;
+  })();
 
   return (
     <div>
@@ -403,7 +570,12 @@ const AdminPublicacionFichas: React.FC = () => {
                 <FilterOutlined />
                 <Text strong>Filtros</Text>
               </Space>
-              <Button icon={<ReloadOutlined />} onClick={loadFichas} loading={loading}>Recargar</Button>
+              <Space>
+                <Tooltip title="Publica de una vez, con Supera, las fichas listas de Auxiliar y Administrativo que nadie ha aprobado aún">
+                  <Button icon={<ThunderboltOutlined />} onClick={abrirBloque}>Publicar listas con Supera</Button>
+                </Tooltip>
+                <Button icon={<ReloadOutlined />} onClick={loadFichas} loading={loading}>Recargar</Button>
+              </Space>
             </div>
             <div className="filters-content">
               <Input
@@ -443,7 +615,7 @@ const AdminPublicacionFichas: React.FC = () => {
                 rowKey={(r) => `${r.origen_tabla}|${r.origen_id}`}
                 size="middle"
                 className="admin-table"
-                scroll={{ x: 1000 }}
+                scroll={{ x: 1120 }}
                 locale={{ emptyText: <Empty description="No hay fichas con estos filtros" /> }}
                 pagination={{
                   current: page,
@@ -534,6 +706,7 @@ const AdminPublicacionFichas: React.FC = () => {
               <Descriptions.Item label="Organismo" span={2}>{f.organismo || '—'}</Descriptions.Item>
               <Descriptions.Item label="Categoría">{f.cuerpo_categoria || '—'}</Descriptions.Item>
               <Descriptions.Item label="Acceso">{f.acceso || '—'}</Descriptions.Item>
+              <Descriptions.Item label="Tipo">{f.propuesta_tipo ? TIPO_LABEL[f.propuesta_tipo] ?? f.propuesta_tipo : '—'}</Descriptions.Item>
               <Descriptions.Item label="Estado en la ficha">{f.estado_ficha || '—'}</Descriptions.Item>
               <Descriptions.Item label="Plazas en la ficha">{f.plazas_ficha || '—'}</Descriptions.Item>
               <Descriptions.Item label="Provincia / municipio">
@@ -542,8 +715,17 @@ const AdminPublicacionFichas: React.FC = () => {
               <Descriptions.Item label="Fin de plazo">
                 {f.propuesta_fecha_fin ? dayjs(f.propuesta_fecha_fin).format('DD/MM/YYYY') : '—'}
               </Descriptions.Item>
-              <Descriptions.Item label="Bases" span={2}><Enlaces links={f.bases_links} /></Descriptions.Item>
-              <Descriptions.Item label="Convocatoria" span={2}><Enlaces links={f.convocatoria_enlace_links} /></Descriptions.Item>
+              {f.plazo_solicitud !== undefined && (
+                <Descriptions.Item label="Plazo en la ficha" span={2}>{f.plazo_solicitud || '—'}</Descriptions.Item>
+              )}
+              {enlacesFicha.length === 0 && (
+                <Descriptions.Item label="Enlaces" span={2}><Text type="secondary">La ficha no tiene ningún enlace: añádelo abajo</Text></Descriptions.Item>
+              )}
+              {enlacesFicha.map((g) => (
+                <Descriptions.Item key={g.titulo} label={g.titulo} span={2}>
+                  <Enlaces links={g.links} onUsar={(url) => { form.setFieldValue('url_convocatoria', url); form.validateFields(['url_convocatoria']).catch(() => undefined); }} />
+                </Descriptions.Item>
+              ))}
             </Descriptions>
 
             <Form form={form} layout="vertical" requiredMark className="modal-form-light">
@@ -554,8 +736,8 @@ const AdminPublicacionFichas: React.FC = () => {
                   </Form.Item>
                 </Col>
                 <Col xs={24} sm={8}>
-                  <Form.Item name="estado" label="Estado en el catálogo" rules={[{ required: true, message: 'Indica el estado' }]}>
-                    <Select placeholder="Estado" options={ESTADOS_CATALOGO.map((e) => ({ value: e, label: e }))} />
+                  <Form.Item name="estado" label="Estado en el catálogo" tooltip={AYUDA_ESTADO} rules={[{ required: true, message: 'Indica el estado' }]}>
+                    <Select placeholder="Estado" options={opcionesEstado(f.propuesta_tipo)} />
                   </Form.Item>
                 </Col>
                 <Col xs={24} sm={8}>
@@ -581,8 +763,28 @@ const AdminPublicacionFichas: React.FC = () => {
                   </Form.Item>
                 </Col>
                 <Col xs={24} sm={8}>
-                  <Form.Item name="municipio_id" label="Municipio">
-                    <Select showSearch allowClear optionFilterProp="label" placeholder="Municipio (opcional)" options={opcionesMunicipio} />
+                  <Form.Item
+                    name="municipio_id"
+                    label="Municipio"
+                    extra={municipioPorCrear && (
+                      <Button type="link" size="small" style={{ padding: 0 }} icon={<PlusOutlined />} loading={creandoMunicipio}
+                        onClick={() => crearMunicipio(municipioPorCrear)}>
+                        Crear «{municipioPorCrear}» y usarlo
+                      </Button>
+                    )}
+                  >
+                    <Select
+                      showSearch={{ filterOption: filtrarMunicipio, onSearch: setMunicipioBusqueda }}
+                      allowClear
+                      placeholder="Municipio (opcional)"
+                      options={opcionesMunicipio}
+                      notFoundContent={municipioBusqueda.trim() ? (
+                        <Button type="link" size="small" icon={<PlusOutlined />} loading={creandoMunicipio}
+                          onClick={() => crearMunicipio(municipioBusqueda)}>
+                          Crear «{municipioBusqueda.trim()}»
+                        </Button>
+                      ) : 'Sin resultados'}
+                    />
                   </Form.Item>
                 </Col>
               </Row>
@@ -614,7 +816,7 @@ const AdminPublicacionFichas: React.FC = () => {
                   </Form.Item>
                 </Col>
                 <Col xs={24} sm={12}>
-                  <Form.Item name="url_convocatoria" label="Enlace a la convocatoria" rules={[{ type: 'url', message: 'Enlace no válido' }]}>
+                  <Form.Item name="url_convocatoria" label={f.propuesta_tipo === 'Oferta' ? 'Enlace a la oferta' : 'Enlace a la convocatoria'} rules={[{ required: true, message: 'Sin enlace no se puede publicar' }, { type: 'url', message: 'Enlace no válido' }]}>
                     <Input placeholder="https://…" />
                   </Form.Item>
                 </Col>
@@ -641,6 +843,81 @@ const AdminPublicacionFichas: React.FC = () => {
                 {f.aprobado_en ? ` · ${dayjs(f.aprobado_en).format('DD/MM/YYYY HH:mm')}` : ''}
                 {f.propuesta_provincia_id && ` · Provincia propuesta: ${nombreProvincia(f.propuesta_provincia_id)}`}
               </Text>
+            )}
+          </>
+        )}
+      </Modal>
+
+      <Modal
+        open={bloqueAbierto}
+        title="Publicar con Supera las fichas listas"
+        onCancel={cerrarBloque}
+        closable={!bloqueEnCurso}
+        maskClosable={false}
+        width={720}
+        className="admin-modal"
+        destroyOnHidden
+        footer={bloqueTerminado ? [
+          <Button key="cerrar" type="primary" onClick={cerrarBloque}>Cerrar</Button>,
+        ] : bloqueEnCurso ? [
+          <Button key="detener" danger onClick={() => { detenerBloque.current = true; }}>Detener</Button>,
+        ] : [
+          <Button key="cancel" onClick={cerrarBloque}>Cancelar</Button>,
+          <Button key="ok" type="primary" icon={<CloudUploadOutlined />} disabled={bloqueCargando || bloqueCandidatas.length === 0} onClick={ejecutarBloque}>
+            Publicar {bloqueCandidatas.length} con Supera
+          </Button>,
+        ]}
+      >
+        {bloqueCargando ? (
+          <div className="loading-container"><Spin tip="Buscando fichas listas..." /></div>
+        ) : bloqueCandidatas.length === 0 ? (
+          <Empty description="No hay fichas listas de Auxiliar o Administrativo pendientes de aprobar" />
+        ) : (
+          <>
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 16 }}
+              title={`${bloqueCandidatas.length} fichas tienen todos los datos y solo les falta la compañía`}
+              description="Se publican tal cual con la compañía Supera. Entran solo las de Auxiliar o Administrativo que nadie ha aprobado aún; las que den error (p. ej. posible duplicado) se quedan sin publicar y se listan abajo para revisarlas a mano."
+            />
+            {(bloqueEnCurso || bloqueTerminado) && (
+              <Progress
+                percent={Math.round((bloqueHechas / bloqueCandidatas.length) * 100)}
+                format={() => `${bloqueHechas}/${bloqueCandidatas.length}`}
+                status={bloqueEnCurso ? 'active' : bloqueErrores.length > 0 ? 'exception' : 'success'}
+                style={{ marginBottom: 16 }}
+              />
+            )}
+            {bloqueTerminado && (
+              <Alert
+                type={bloqueErrores.length > 0 ? 'warning' : 'success'}
+                showIcon
+                style={{ marginBottom: 16 }}
+                title={`Publicadas ${bloqueHechas - bloqueErrores.length} de ${bloqueCandidatas.length}${bloqueHechas < bloqueCandidatas.length ? ' (detenido)' : ''}`}
+                description={bloqueErrores.length > 0 && (
+                  <ul style={{ margin: 0, paddingLeft: 16 }}>
+                    {bloqueErrores.map((e) => <li key={e.id}><strong>{e.id}</strong>: {e.motivo}</li>)}
+                  </ul>
+                )}
+              />
+            )}
+            {!bloqueTerminado && (
+              <List
+                size="small"
+                bordered
+                style={{ maxHeight: 320, overflow: 'auto' }}
+                dataSource={bloqueCandidatas}
+                renderItem={(c) => (
+                  <List.Item>
+                    <Text strong>{c.origen_id}</Text>
+                    <Text type="secondary" style={{ marginLeft: 8 }}>
+                      {[c.organismo, nombreCategoria(c.propuesta_categoria_id), c.provincia,
+                        c.propuesta_num_plazas ? `${c.propuesta_num_plazas} plazas` : null].filter(Boolean).join(' · ')}
+                    </Text>
+                  </List.Item>
+                )}
+              />
             )}
           </>
         )}
