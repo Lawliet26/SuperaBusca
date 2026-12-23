@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Table, Button, Space, Tag, Input, Select, Modal, Form, InputNumber, Switch,
   Typography, Card, Spin, Tooltip, Segmented, Alert, Popconfirm, Descriptions, Empty,
-  ConfigProvider, theme, Row, Col, DatePicker, Progress, List,
+  ConfigProvider, theme, Row, Col, DatePicker, Progress, List, Checkbox,
 } from 'antd';
 import {
   ReloadOutlined, SearchOutlined, FilterOutlined, CheckCircleOutlined,
@@ -56,15 +56,27 @@ const TABLA_LABEL: Record<OrigenTabla, string> = {
 const errorMessage = (err: unknown, fallback: string) =>
   (err as { response?: { data?: { message?: string } } })?.response?.data?.message || fallback;
 
-const Enlaces: React.FC<{ links: EnlaceFicha[]; onUsar: (url: string) => void }> = ({ links, onUsar }) => (
-  <Space orientation="vertical" size={2}>
+// Enlaces guardados en la ficha. Uno de ellos es el que se publica (campo «Enlace a la oferta /
+// convocatoria» del formulario): se marca, y el resto se puede elegir con un clic.
+const Enlaces: React.FC<{ links: EnlaceFicha[]; elegido: string; campo: string; onElegir: (url: string) => void }> = ({
+  links, elegido, campo, onElegir,
+}) => (
+  <Space orientation="vertical" size={4} style={{ width: '100%' }}>
     {links.map((l) => (
-      <Space key={l.url + l.texto} size={8} wrap>
-        <a href={l.url} target="_blank" rel="noopener noreferrer" style={{ wordBreak: 'break-word' }}>
+      <div key={l.url + l.texto} style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between' }}>
+        <a href={l.url} target="_blank" rel="noopener noreferrer" title={l.url} style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
           <LinkOutlined /> {l.texto || l.url}
         </a>
-        <Button size="small" type="link" onClick={() => onUsar(l.url)}>Usar como enlace</Button>
-      </Space>
+        {l.url === elegido ? (
+          <Tooltip title={`Está en «${campo}»: es el que se publica`}>
+            <Tag color="green" icon={<CheckCircleOutlined />} style={{ marginInlineEnd: 0, flexShrink: 0 }}>Se publica</Tag>
+          </Tooltip>
+        ) : (
+          <Tooltip title={`Lo pone en «${campo}», abajo: es el enlace que verán en la oposición`}>
+            <Button size="small" onClick={() => onElegir(l.url)} style={{ flexShrink: 0 }}>Publicar este</Button>
+          </Tooltip>
+        )}
+      </div>
     ))}
   </Space>
 );
@@ -102,6 +114,10 @@ const AdminPublicacionFichas: React.FC = () => {
   const [bloqueAbierto, setBloqueAbierto] = useState(false);
   const [bloqueCargando, setBloqueCargando] = useState(false);
   const [bloqueCandidatas, setBloqueCandidatas] = useState<FichaPublicacion[]>([]);
+  // Doble paso: publicar sin abrir la ficha exige marcar que se han revisado los datos y confirmar.
+  const [bloqueRevisado, setBloqueRevisado] = useState(false);
+  const [aConfirmar, setAConfirmar] = useState<FichaPublicacion | null>(null);
+  const [confirmadaRevision, setConfirmadaRevision] = useState(false);
   const [bloqueHechas, setBloqueHechas] = useState(0);
   const [bloqueErrores, setBloqueErrores] = useState<{ id: string; motivo: string }[]>([]);
   const [bloqueEnCurso, setBloqueEnCurso] = useState(false);
@@ -306,6 +322,7 @@ const AdminPublicacionFichas: React.FC = () => {
 
   const abrirBloque = async () => {
     setBloqueAbierto(true);
+    setBloqueRevisado(false);
     setBloqueCargando(true);
     setBloqueCandidatas([]);
     setBloqueHechas(0);
@@ -436,17 +453,14 @@ const AdminPublicacionFichas: React.FC = () => {
         return (
           <Space size={6}>
             {rapida && (
-              <Popconfirm
-                title="¿Publicar con Supera?"
-                description="Tiene todos los datos: se publica tal cual con la compañía Supera."
-                okText="Publicar"
-                cancelText="Cancelar"
-                onConfirm={() => publicarConSupera(f)}
+              <Button
+                type="primary"
+                icon={<ThunderboltOutlined />}
+                loading={publicandoRapida === `${f.origen_tabla}|${f.origen_id}`}
+                onClick={() => { setConfirmadaRevision(false); setAConfirmar(f); }}
               >
-                <Button type="primary" icon={<ThunderboltOutlined />} loading={publicandoRapida === `${f.origen_tabla}|${f.origen_id}`}>
-                  Supera
-                </Button>
-              </Popconfirm>
+                Supera
+              </Button>
             )}
             <Button type={f.situacion === 'lista' && !rapida ? 'primary' : 'default'} onClick={() => abrirRevision(f)}>
               {f.situacion === 'publicada' ? 'Ver / actualizar' : 'Revisar'}
@@ -553,8 +567,10 @@ const AdminPublicacionFichas: React.FC = () => {
     ? [...f.problemas, ...(f.propuesta_url_convocatoria ? [] : ['Falta el enlace de la oferta o convocatoria'])]
     : [];
   const enlacesFicha = f ? gruposDeEnlaces(f) : [];
+  const campoEnlace = f?.propuesta_tipo === 'Oferta' ? 'Enlace a la oferta' : 'Enlace a la convocatoria';
   // Municipio que trae la ficha (o su «Ayuntamiento de …») y que todavía no está en el catálogo
   const municipioElegido: number | undefined = Form.useWatch('municipio_id', form);
+  const enlaceElegido: string | undefined = Form.useWatch('url_convocatoria', form);
   const municipioPorCrear = (() => {
     const n = f && municipioElegido == null ? municipioSugerido(f.municipio, f.organismo) : null;
     return n && !municipioEnCatalogo(n) ? n : null;
@@ -752,12 +768,28 @@ const AdminPublicacionFichas: React.FC = () => {
               {f.plazo_solicitud !== undefined && (
                 <Descriptions.Item label="Plazo en la ficha" span={2}>{f.plazo_solicitud || '—'}</Descriptions.Item>
               )}
+              {enlacesFicha.length > 0 && (
+                <Descriptions.Item label="Enlaces" span={2}>
+                  <Text type="secondary">
+                    Enlaces guardados en la ficha. El marcado «Se publica» es el de «{campoEnlace}»; con «Publicar este» lo cambias.
+                  </Text>
+                </Descriptions.Item>
+              )}
               {enlacesFicha.length === 0 && (
                 <Descriptions.Item label="Enlaces" span={2}><Text type="secondary">La ficha no tiene ningún enlace: añádelo abajo</Text></Descriptions.Item>
               )}
               {enlacesFicha.map((g) => (
                 <Descriptions.Item key={g.titulo} label={g.titulo} span={2}>
-                  <Enlaces links={g.links} onUsar={(url) => { form.setFieldValue('url_convocatoria', url); form.validateFields(['url_convocatoria']).catch(() => undefined); }} />
+                  <Enlaces
+                    links={g.links}
+                    elegido={(enlaceElegido ?? '').trim()}
+                    campo={campoEnlace}
+                    onElegir={(url) => {
+                      form.setFieldValue('url_convocatoria', url);
+                      form.validateFields(['url_convocatoria']).catch(() => undefined);
+                      notify.success(`Enlace puesto en «${campoEnlace}»`);
+                    }}
+                  />
                 </Descriptions.Item>
               ))}
             </Descriptions>
@@ -850,7 +882,7 @@ const AdminPublicacionFichas: React.FC = () => {
                   </Form.Item>
                 </Col>
                 <Col xs={24} sm={12}>
-                  <Form.Item name="url_convocatoria" label={f.propuesta_tipo === 'Oferta' ? 'Enlace a la oferta' : 'Enlace a la convocatoria'} rules={[{ required: true, message: 'Sin enlace no se puede publicar' }, { type: 'url', message: 'Enlace no válido' }]}>
+                  <Form.Item name="url_convocatoria" label={campoEnlace} extra="Es el enlace que verán en la oposición. Puedes elegir uno de los de arriba." rules={[{ required: true, message: 'Sin enlace no se puede publicar' }, { type: 'url', message: 'Enlace no válido' }]}>
                     <Input placeholder="https://…" />
                   </Form.Item>
                 </Col>
@@ -897,9 +929,19 @@ const AdminPublicacionFichas: React.FC = () => {
           <Button key="detener" danger onClick={() => { detenerBloque.current = true; }}>Detener</Button>,
         ] : [
           <Button key="cancel" onClick={cerrarBloque}>Cancelar</Button>,
-          <Button key="ok" type="primary" icon={<CloudUploadOutlined />} disabled={bloqueCargando || bloqueCandidatas.length === 0} onClick={ejecutarBloque}>
-            Publicar {bloqueCandidatas.length} con Supera
-          </Button>,
+          <Popconfirm
+            key="ok"
+            title={`¿Publicar ${bloqueCandidatas.length} fichas en el catálogo?`}
+            description="Quedarán visibles en OpoRadar con la compañía Supera."
+            okText="Sí, publicar"
+            cancelText="Volver"
+            disabled={!bloqueRevisado}
+            onConfirm={ejecutarBloque}
+          >
+            <Button type="primary" icon={<CloudUploadOutlined />} disabled={bloqueCargando || bloqueCandidatas.length === 0 || !bloqueRevisado}>
+              Publicar {bloqueCandidatas.length} con Supera
+            </Button>
+          </Popconfirm>,
         ]}
       >
         {bloqueCargando ? (
@@ -953,6 +995,57 @@ const AdminPublicacionFichas: React.FC = () => {
                 )}
               />
             )}
+            {!bloqueEnCurso && !bloqueTerminado && (
+              <Checkbox checked={bloqueRevisado} onChange={(e) => setBloqueRevisado(e.target.checked)} style={{ marginTop: 16 }}>
+                He revisado las {bloqueCandidatas.length} fichas de la lista
+              </Checkbox>
+            )}
+          </>
+        )}
+      </Modal>
+
+      <Modal
+        open={!!aConfirmar}
+        title="Publicar con Supera"
+        onCancel={() => setAConfirmar(null)}
+        width={560}
+        className="admin-modal"
+        destroyOnHidden
+        footer={[
+          <Button key="cancel" onClick={() => setAConfirmar(null)}>Cancelar</Button>,
+          <Popconfirm
+            key="ok"
+            title="¿Publicar esta ficha en el catálogo?"
+            description="Quedará visible en OpoRadar con la compañía Supera."
+            okText="Sí, publicar"
+            cancelText="Volver"
+            disabled={!confirmadaRevision}
+            onConfirm={() => { const f = aConfirmar; setAConfirmar(null); if (f) publicarConSupera(f); }}
+          >
+            <Button type="primary" icon={<CloudUploadOutlined />} disabled={!confirmadaRevision}>Publicar</Button>
+          </Popconfirm>,
+        ]}
+      >
+        {aConfirmar && (
+          <>
+            <Descriptions size="small" column={1} bordered style={{ marginBottom: 16 }} styles={{ label: { width: 140, fontWeight: 500 } }}>
+              <Descriptions.Item label="Ficha">{aConfirmar.origen_id}</Descriptions.Item>
+              <Descriptions.Item label="Organismo">{aConfirmar.organismo || '—'}</Descriptions.Item>
+              <Descriptions.Item label="Categoría">{nombreCategoria(aConfirmar.propuesta_categoria_id) || '—'}</Descriptions.Item>
+              <Descriptions.Item label="Tipo y estado">
+                {[aConfirmar.propuesta_tipo, aConfirmar.propuesta_tipo === 'Oferta' ? 'Ofertada' : aConfirmar.propuesta_estado].filter(Boolean).join(' · ') || '—'}
+              </Descriptions.Item>
+              <Descriptions.Item label="Plazas">{aConfirmar.propuesta_num_plazas ?? '—'}</Descriptions.Item>
+              <Descriptions.Item label="Provincia / municipio">{[aConfirmar.provincia, aConfirmar.municipio].filter(Boolean).join(' · ') || '—'}</Descriptions.Item>
+              <Descriptions.Item label="Enlace">
+                {aConfirmar.propuesta_url_convocatoria
+                  ? <a href={aConfirmar.propuesta_url_convocatoria} target="_blank" rel="noopener noreferrer" style={{ overflowWrap: 'anywhere' }}><LinkOutlined /> {aConfirmar.propuesta_url_convocatoria}</a>
+                  : '—'}
+              </Descriptions.Item>
+            </Descriptions>
+            <Checkbox checked={confirmadaRevision} onChange={(e) => setConfirmadaRevision(e.target.checked)}>
+              He revisado los datos y el enlace
+            </Checkbox>
           </>
         )}
       </Modal>
